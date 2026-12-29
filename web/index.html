@@ -229,6 +229,45 @@
     opacity: 1;
     pointer-events: auto;
   }
+
+  /* Center floating play/pause button (matches 90s broadcast OSD) */
+  .center-play-btn {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0);
+    backface-visibility: hidden;
+    will-change: opacity;
+    z-index: 95;
+    background: none;
+    border: none;
+    color: #f4d03f;
+    padding: clamp(8px, 1.4vmin, 18px);
+    line-height: 0;
+    cursor: pointer;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease, color 0.12s ease, transform 0.12s ease;
+    filter: drop-shadow(3px 3px 0 rgba(0, 0, 0, 0.95));
+  }
+  .center-play-btn svg {
+    width: clamp(34px, 6.8vmin, 92px);
+    height: clamp(34px, 6.8vmin, 92px);
+    display: block;
+  }
+  .center-play-btn:hover {
+    color: #fff;
+    transform: translate(-50%, -50%) translate3d(0, 0, 0) scale(1.08);
+  }
+  .video-pane.show-hud .center-play-btn,
+  .video-pane.is-paused .center-play-btn {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .video-pane.is-buffering .center-play-btn {
+    opacity: 0;
+    pointer-events: none;
+  }
   .osd-icon-btn {
     background: none;
     border: none;
@@ -952,6 +991,7 @@
           <div class="buffer-spinner"></div>
           <div class="buffer-pct" id="bufferPct">0%</div>
         </div>
+        <button class="center-play-btn" id="btnCenterPlay" aria-label="Pause"></button>
         <div class="fs-osd" id="fsOsd">
           <div id="fsOsdCh"></div>
           <div class="fs-osd-sub" id="fsOsdNet"></div>
@@ -1080,6 +1120,7 @@
   const btnPrevCh = document.getElementById('btnPrevCh');
   const btnNextCh = document.getElementById('btnNextCh');
   const btnFs = document.getElementById('btnFs');
+  const btnCenterPlay = document.getElementById('btnCenterPlay');
   const seekOsd = document.getElementById('seekOsd');
   const btnLive = document.getElementById('btnLive');
   const seekWrap = document.getElementById('seekWrap');
@@ -1096,9 +1137,33 @@
   const ICON_CH_NEXT = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8.59 16.59 10 18l6-6-6-6-1.41 1.41L13.17 12z"/></svg>';
   const ICON_FS_ENTER = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 4h6v2H6v4H4V4zm10 0h6v6h-2V6h-4V4zM4 14h2v4h4v2H4v-6zm14 0h2v6h-6v-2h4v-4z"/></svg>';
   const ICON_FS_EXIT = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 10h4V6H8v2H6v2zm8-4v4h4V8h-2V6h-2zm-8 8v2h2v2h2v-4H6zm8 0v4h2v-2h2v-2h-4z"/></svg>';
+  const ICON_PLAY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 5v14l12-7z"/></svg>';
+  const ICON_PAUSE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6V5zm8 0h4v14h-4V5z"/></svg>';
   btnPrevCh.innerHTML = ICON_CH_PREV;
   btnNextCh.innerHTML = ICON_CH_NEXT;
   btnFs.innerHTML = ICON_FS_ENTER;
+  btnCenterPlay.innerHTML = ICON_PAUSE;
+
+  function syncPlayPauseUi() {
+    const paused = video.paused;
+    videoPane.classList.toggle('is-paused', Boolean(paused && activeTune && !activeTune.demoMode));
+    btnCenterPlay.innerHTML = paused ? ICON_PLAY : ICON_PAUSE;
+    btnCenterPlay.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+  }
+  function togglePlayPause() {
+    if (!activeTune || activeTune.demoMode) return;
+    if (video.paused) {
+      video.play().catch(() => {});
+    } else {
+      video.pause();
+    }
+    syncPlayPauseUi();
+    pokeHud();
+  }
+  btnCenterPlay.addEventListener('click', e => {
+    e.stopPropagation();
+    togglePlayPause();
+  });
 
   const volSegs = [];
   for (let i = 0; i < 10; i++) {
@@ -1117,8 +1182,8 @@
   function fmtOffsetBadge(min) { const h = Math.floor(min/60), m = min%60; return h && m ? `+${h}h ${m}m` : h ? `+${h}h` : `+${m}m`; }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
 
-  function showBuffer(pct) { if (standbyVideoEl && standbyVideoEl.style.opacity === '1') return; if (typeof pct === 'number') bufferTargetPct = Math.max(0, Math.min(100, Math.round(pct))); bufferPct.textContent = `${bufferTargetPct}%`; bufferOverlay.classList.add('show'); }
-  function hideBuffer() { bufferOverlay.classList.remove('show'); }
+  function showBuffer(pct) { if (standbyVideoEl && standbyVideoEl.style.opacity === '1') return; if (typeof pct === 'number') bufferTargetPct = Math.max(0, Math.min(100, Math.round(pct))); bufferPct.textContent = `${bufferTargetPct}%`; bufferOverlay.classList.add('show'); videoPane.classList.add('is-buffering'); }
+  function hideBuffer() { bufferOverlay.classList.remove('show'); videoPane.classList.remove('is-buffering'); }
 
   function bindVideoEvents(v) {
     v.addEventListener('playing', () => {
@@ -1130,7 +1195,10 @@
       if (!smoothSinceWall) smoothSinceWall = Date.now();
       stallStartedAt = 0;
       hideBuffer();
+      syncPlayPauseUi();
     });
+    v.addEventListener('pause', () => { if (v === video) syncPlayPauseUi(); });
+    v.addEventListener('play', () => { if (v === video) syncPlayPauseUi(); });
     v.addEventListener('canplay', () => { if (v === video) hideBuffer(); });
     v.addEventListener('timeupdate', () => {
       if (v !== video) return;
@@ -2046,6 +2114,7 @@
     else if (e.key === '[' || (e.shiftKey && e.key === 'ArrowLeft')) { e.preventDefault(); shiftGuide(-30); }
     else if (e.key === 'ArrowRight' || e.key === '+' || e.key === '=') { e.preventDefault(); isMuted = false; volumePct = Math.min(100, volumePct + 10); applyVolume(true); }
     else if (e.key === 'ArrowLeft' || e.key === '-') { e.preventDefault(); volumePct = Math.max(0, volumePct - 10); applyVolume(true); }
+    else if (e.key === ' ') { e.preventDefault(); togglePlayPause(); }
     else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); }
     else if ((e.key === 'Escape' || e.key.toLowerCase() === 'g') && isFullscreen) toggleFullscreen(false);
     else if (e.key.toLowerCase() === 'm') { isMuted = !isMuted; applyVolume(true); }
