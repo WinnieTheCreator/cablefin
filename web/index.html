@@ -198,6 +198,15 @@
   }
   .video-pane.is-fullscreen.show-hud .fs-osd { opacity: 1; }
   .fs-osd-sub { font-size: clamp(12px, 2.3vmin, 38px); color: #fff; margin-top: 0.1em; }
+  .fs-osd-qual {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: clamp(10px, 1.4vmin, 22px);
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #f4d03f;
+    text-shadow: 2px 2px 0 #000;
+    margin-top: 0.22em;
+  }
 
   /* Unified top-left OSD: retro TV-style floating broadcast HUD matching .fs-osd */
   .vol-osd {
@@ -953,6 +962,7 @@
         <div class="fs-osd" id="fsOsd">
           <div id="fsOsdCh"></div>
           <div class="fs-osd-sub" id="fsOsdNet"></div>
+          <div class="fs-osd-qual" id="fsOsdQual"></div>
         </div>
         <div class="vol-osd" id="volOsd">
           <button class="osd-icon-btn" id="btnMute" aria-label="Toggle mute"></button>
@@ -1047,6 +1057,13 @@
   let smoothSinceWall = 0, preventUpgradeItemId = null;
   let standbyVideoEl = null, standbyHls = null;
 
+  function updateQualityOsd() {
+    if (!fsOsdQual) return;
+    const labels = { fast: '480P', balanced: '720P', high: '1080P' };
+    const res = labels[currentQuality] || '720P';
+    fsOsdQual.textContent = activeTune?.preencoded ? `${res} · CACHE` : res;
+  }
+
   function cleanupStandby() {
     if (standbyHls) { try { standbyHls.destroy(); } catch {} standbyHls = null; }
     if (standbyVideoEl) {
@@ -1061,6 +1078,7 @@
   const placeholder = document.getElementById('placeholder');
   const gridBody = document.getElementById('gridBody');
   const fsOsd = document.getElementById('fsOsd');
+  const fsOsdQual = document.getElementById('fsOsdQual');
   const bufferOverlay = document.getElementById('bufferOverlay');
   const bufferPct = document.getElementById('bufferPct');
   const volOsd = document.getElementById('volOsd');
@@ -1581,6 +1599,8 @@
     // Avoid pointless reload if target resolves to the exact same direct URL
     if (data.preferDirect && activeTune?.preferDirect && data.directUrl === activeTune?.directUrl) {
       currentQuality = targetQuality;
+      activeTune = data;
+      updateQualityOsd();
       return true;
     }
 
@@ -1677,6 +1697,7 @@
         data = await res.json();
       }
       activeTune = data;
+      updateQualityOsd();
       if (!keepStandby) showBuffer(5);
       const targetOffsetSec = resumeOffsetSec !== null ? resumeOffsetSec : data.now.offsetSec;
       currentSubtitleUrl = data.subtitleUrl || null;
