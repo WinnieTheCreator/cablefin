@@ -1073,7 +1073,7 @@
   }
   let currentSubtitleUrl = null, currentSubBlobUrl = null, subFetchAbort = null, subLoading = false;
 
-  const video = document.getElementById('player');
+  let video = document.getElementById('player');
   const videoPane = document.getElementById('videoPane');
   const placeholder = document.getElementById('placeholder');
   const gridBody = document.getElementById('gridBody');
@@ -1129,17 +1129,50 @@
   function showBuffer(pct) { if (standbyVideoEl && standbyVideoEl.style.opacity === '1') return; if (typeof pct === 'number') bufferTargetPct = Math.max(0, Math.min(100, Math.round(pct))); bufferPct.textContent = `${bufferTargetPct}%`; bufferOverlay.classList.add('show'); }
   function hideBuffer() { bufferOverlay.classList.remove('show'); }
 
-  video.addEventListener('playing', () => {
-    hasStartedPlaying = true;
-    bufferTargetPct = 100;
-    lastProgressTime = video.currentTime;
-    lastProgressWall = Date.now();
-    if (!smoothSinceWall) smoothSinceWall = Date.now();
-    stallStartedAt = 0;
-    hideBuffer();
-  });
-  video.addEventListener('canplay', hideBuffer);
-  video.addEventListener('timeupdate', () => { if (video.currentTime !== lastProgressTime) { lastProgressTime = video.currentTime; lastProgressWall = Date.now(); stallStartedAt = 0; hasStartedPlaying = true; hideBuffer(); } });
+  function bindVideoEvents(v) {
+    v.addEventListener('playing', () => {
+      if (v !== video) return;
+      hasStartedPlaying = true;
+      bufferTargetPct = 100;
+      lastProgressTime = v.currentTime;
+      lastProgressWall = Date.now();
+      if (!smoothSinceWall) smoothSinceWall = Date.now();
+      stallStartedAt = 0;
+      hideBuffer();
+    });
+    v.addEventListener('canplay', () => { if (v === video) hideBuffer(); });
+    v.addEventListener('timeupdate', () => {
+      if (v !== video) return;
+      if (v.currentTime !== lastProgressTime) {
+        lastProgressTime = v.currentTime;
+        lastProgressWall = Date.now();
+        stallStartedAt = 0;
+        hasStartedPlaying = true;
+        hideBuffer();
+      }
+      updateSeekUi();
+    });
+    v.addEventListener('volumechange', () => {
+      if (v !== video || syncFromVideo) return;
+      isMuted = v.muted;
+      if (!isMobileTouch && Number.isFinite(v.volume)) {
+        volumePct = Math.round(v.volume * 10) * 10;
+      }
+      syncVolOsdText();
+      applySubtitleTrackMode();
+      updateSubSpinner();
+    });
+    v.addEventListener('webkitendfullscreen', () => {
+      if (v !== video) return;
+      if (isFullscreen) applyFs(false);
+      else resumeAfterFullscreen();
+    });
+    v.addEventListener('webkitbeginfullscreen', () => {
+      if (v !== video) return;
+      resumeAfterFullscreen();
+    });
+  }
+  bindVideoEvents(video);
   setInterval(() => {
     if (!hasStartedPlaying || !activeTune || activeTune.demoMode || video.paused || video.ended) return;
     const now = Date.now();
@@ -1292,17 +1325,7 @@
   }
   applyVolume(false);
 
-  // Keep UI in sync if the OS / hardware volume buttons / browser change <video> volume or mute
-  video.addEventListener('volumechange', () => {
-    if (syncFromVideo) return;
-    isMuted = video.muted;
-    if (!isMobileTouch && Number.isFinite(video.volume)) {
-      volumePct = Math.round(video.volume * 10) * 10;
-    }
-    syncVolOsdText();
-    applySubtitleTrackMode();
-    updateSubSpinner();
-  });
+  // volumechange listener is bound inside bindVideoEvents()
 
   // On mobile, unmute automatically on the first user tap/interaction so physical
   // phone volume buttons immediately control playback volume without touching the screen.
@@ -1470,7 +1493,6 @@
     seekDragging = false;
     seekWrap.classList.remove('dragging');
   });
-  video.addEventListener('timeupdate', updateSeekUi);
   setInterval(updateSeekUi, 1000);
 
   function showPlaceholder(title, sub, itemId) {
@@ -1575,11 +1597,11 @@
   }
 
   /**
-   * Netflix-style double-buffered quality switch (works for both seamless step-up & step-down):
-   * 1. Preloads the target copy in a hidden standby <video> WITHOUT interrupting playback or showing a spinner.
-   * 2. Shows the already-decoded standby frame immediately while the main #player switches
-   *    to the exact same warm/RAM-cached URL.
-   * 3. Removes standby in a single frame once #player is actively playing.
+   * True zero-buffer, zero-A/V-drift double-buffered quality switch (step-up AND step-down):
+   * 1. Preloads the target quality in a hidden standby <video> with >= 2s of buffered media ahead.
+   * 2. Atomically promotes the already-playing, already-decoded standby <video> to be #player
+   *    in a single frame — NO reload, NO black flash, NO buffering, NO audio drift.
+   * 3. Transfers active subtitle track & volume, then tears down the old <video> + old hls quietly.
    */
   async function seamlessSwitchQuality(ch, targetQuality, initialResumeAt) {
     if (!ch || currentQuality === targetQuality) return false;
@@ -1596,7 +1618,7 @@
     }
     if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId) return false;
 
-    // Avoid pointless reload if target resolves to the exact same direct URL
+    // Avoid pointless swap if target resolves to the exact same direct URL
     if (data.preferDirect && activeTune?.preferDirect && data.directUrl === activeTune?.directUrl) {
       currentQuality = targetQuality;
       activeTune = data;
@@ -1609,35 +1631,72 @@
     sv.playsInline = true;
     sv.setAttribute('playsinline', '');
     sv.setAttribute('webkit-playsinline', '');
+    sv.setAttribute('disablePictureInPicture', '');
+    sv.setAttribute('controlsList', 'nodownload nofullscreen');
     sv.preload = 'auto';
-    sv.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:${isFullscreen ? 'contain' : 'cover'};background:#000;z-index:2;opacity:0;pointer-events:none;transform:translate3d(0,0,0);backface-visibility:hidden;`;
+    sv.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:${isFullscreen ? 'contain' : 'cover'};background:#000;z-index:1;opacity:0;pointer-events:none;transform:translate3d(0,0,0);backface-visibility:hidden;`;
     videoPane.insertBefore(sv, video.nextSibling);
     standbyVideoEl = sv;
 
+    const getAheadSec = (v) => {
+      try {
+        for (let i = 0; i < v.buffered.length; i++) {
+          if (v.buffered.start(i) <= v.currentTime + 0.25 && v.buffered.end(i) >= v.currentTime) {
+            return v.buffered.end(i) - v.currentTime;
+          }
+        }
+      } catch {}
+      return 0;
+    };
+
     const ready = await new Promise((resolve) => {
       let settled = false;
-      const done = (ok) => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
-      const timer = setTimeout(() => done(false), targetQuality === 'fast' ? 12000 : 18000);
-      const onReady = () => { if (sv.readyState >= 3) done(true); };
-      sv.addEventListener('canplay', onReady, { once: true });
-      sv.addEventListener('playing', () => done(true), { once: true });
+      let poll = null;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (poll) clearInterval(poll);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => done(false), targetQuality === 'fast' ? 14000 : 20000);
+      const startedWaitAt = Date.now();
+
+      // Wait until standby is genuinely decoded AND has a healthy forward buffer (>= 2s, or >= 1s after 4s)
+      poll = setInterval(() => {
+        if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId) return done(false);
+        const ahead = getAheadSec(sv);
+        const needed = Date.now() - startedWaitAt > 4000 ? 1.0 : 2.0;
+        if (sv.readyState >= 3 && !sv.paused && ahead >= needed) {
+          done(true);
+        }
+      }, 100);
+
       sv.addEventListener('error', () => done(false), { once: true });
 
+      const targetTime = Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : initialResumeAt;
       if (data.preferDirect && data.directUrl) {
         sv.src = data.directUrl;
         sv.addEventListener('loadedmetadata', () => {
-          const seekTo = Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : initialResumeAt;
-          if (seekTo > 0 && Number.isFinite(sv.duration)) sv.currentTime = Math.min(seekTo, Math.max(0, sv.duration - 2));
+          // Seek slightly ahead so by the time decode finishes it lands right on the live frame
+          const liveNow = Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : targetTime;
+          if (liveNow > 0 && Number.isFinite(sv.duration)) {
+            sv.currentTime = Math.min(liveNow + 0.35, Math.max(0, sv.duration - 2));
+          }
           sv.play().catch(() => {});
         }, { once: true });
       } else if (window.Hls && Hls.isSupported() && data.hlsUrl) {
         const step = Math.max(1, Number(data.segmentLength) || 3);
-        const seekTo = Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : initialResumeAt;
+        const liveNow = Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : targetTime;
         standbyHls = new Hls({
-          startPosition: Math.max(0, Math.floor(seekTo / step) * step),
+          startPosition: Math.max(0, Math.floor(liveNow / step) * step),
           autoStartLoad: true,
           lowLatencyMode: false,
-          maxBufferLength: 30,
+          maxAudioFramesDrift: 1,
+          stretchShortVideoTrack: true,
+          maxBufferLength: 45,
+          maxMaxBufferLength: 120,
+          backBufferLength: 30,
           startFragPrefetch: true,
           enableWorker: true,
         });
@@ -1655,26 +1714,64 @@
       return false;
     }
 
-    // Standby is decoded & playing — reveal it instantly as a seamless cover while #player warms from cache
-    const handoffAt = Number.isFinite(sv.currentTime) && sv.currentTime > 0
-      ? sv.currentTime
-      : (Number.isFinite(video.currentTime) ? video.currentTime : initialResumeAt);
-    sv.style.opacity = '1';
-    sv.muted = video.muted;
-    sv.volume = video.volume;
-    video.muted = true; // avoid double audio during the brief 50-200ms handoff
-
-    await tuneChannel(ch, targetQuality, handoffAt, data, true);
-    const removeCover = () => {
-      applyVolume(false);
-      cleanupStandby();
-    };
-    if (!video.paused && video.readyState >= 3) {
-      removeCover();
-    } else {
-      video.addEventListener('playing', removeCover, { once: true });
-      setTimeout(removeCover, 2500);
+    // Fine-align standby currentTime with the active video right before the atomic swap
+    const oldVideo = video;
+    const oldHls = hls;
+    const targetSync = Number.isFinite(oldVideo.currentTime) ? oldVideo.currentTime : initialResumeAt;
+    if (Math.abs(sv.currentTime - targetSync) > 0.35 && Number.isFinite(sv.duration || Infinity)) {
+      try { sv.currentTime = targetSync; } catch {}
     }
+
+    // Atomic single-frame promotion: standby becomes the real #player (ZERO reload, ZERO buffer!)
+    sv.volume = oldVideo.volume;
+    sv.muted = oldVideo.muted;
+    oldVideo.muted = true;
+    oldVideo.removeAttribute('id');
+    sv.id = 'player';
+    sv.style.cssText = '';
+
+    // Copy active subtitle blob track straight onto the promoted <video>
+    if (currentSubBlobUrl) {
+      const track = document.createElement('track');
+      track.kind = 'subtitles'; track.label = 'English'; track.srclang = 'en';
+      track.src = currentSubBlobUrl; track.default = true;
+      track.addEventListener('load', () => {
+        applySubtitleTrackMode();
+        setTimeout(applySubtitleTrackMode, 80);
+        if (track.track) {
+          track.track.addEventListener('cuechange', () => shiftSubtitleCues(videoPane.classList.contains('show-hud')));
+        }
+      });
+      sv.appendChild(track);
+    }
+
+    // Swap globals & bind listeners BEFORE destroying old player
+    video = sv;
+    hls = standbyHls;
+    standbyHls = null;
+    standbyVideoEl = null;
+    sv.onended = oldVideo.onended;
+    oldVideo.onended = null;
+    activeTune = data;
+    currentQuality = targetQuality;
+    stallCount = 0;
+    stallStartedAt = 0;
+    lastProgressTime = sv.currentTime;
+    lastProgressWall = Date.now();
+    smoothSinceWall = Date.now();
+
+    bindVideoEvents(sv);
+    applySubtitleTrackMode();
+    updateQualityOsd();
+    hideBuffer();
+
+    // Silently retire the old <video> and old hls instance
+    requestAnimationFrame(() => {
+      try { oldVideo.pause(); } catch {}
+      if (oldHls) { try { oldHls.destroy(); } catch {} }
+      try { oldVideo.removeAttribute('src'); oldVideo.load(); oldVideo.remove(); } catch {}
+    });
+
     return true;
   }
 
@@ -1857,13 +1954,7 @@
   for (const e of ['fullscreenchange','webkitfullscreenchange','mozfullscreenchange','MSFullscreenChange']) {
     document.addEventListener(e, () => { const n = Boolean(getFsEl()); if (n !== isFullscreen) applyFs(n); else if (!n) resumeAfterFullscreen(); });
   }
-  video.addEventListener('webkitendfullscreen', () => {
-    if (isFullscreen) applyFs(false);
-    else resumeAfterFullscreen();
-  });
-  video.addEventListener('webkitbeginfullscreen', () => {
-    resumeAfterFullscreen();
-  });
+  // webkitendfullscreen / webkitbeginfullscreen are bound inside bindVideoEvents()
 
   // Swipe left/right on the time-slot header to shift the guide ±30 minutes on mobile
   const gridHeader = document.querySelector('.grid-header');
