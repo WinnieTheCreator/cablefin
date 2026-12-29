@@ -1044,6 +1044,15 @@
   let clockOffsetMs = 0, volumePct = isMobileTouch ? 100 : 50, isMuted = !isMobileTouch, userManuallyMuted = false, syncFromVideo = false;
   let bufferTargetPct = 0, hasStartedPlaying = false, lastProgressTime = 0, lastProgressWall = 0;
   let currentQuality = 'balanced', stallCount = 0, lastStallAt = 0, stallStartedAt = 0, downgradeInFlight = false;
+  let standbyVideoEl = null, standbyHls = null;
+
+  function cleanupStandby() {
+    if (standbyHls) { try { standbyHls.destroy(); } catch {} standbyHls = null; }
+    if (standbyVideoEl) {
+      try { standbyVideoEl.pause(); standbyVideoEl.removeAttribute('src'); standbyVideoEl.load(); standbyVideoEl.remove(); } catch {}
+      standbyVideoEl = null;
+    }
+  }
   let currentSubtitleUrl = null, currentSubBlobUrl = null, subFetchAbort = null, subLoading = false;
 
   const video = document.getElementById('player');
@@ -1098,7 +1107,7 @@
   function fmtOffsetBadge(min) { const h = Math.floor(min/60), m = min%60; return h && m ? `+${h}h ${m}m` : h ? `+${h}h` : `+${m}m`; }
   function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
 
-  function showBuffer(pct) { if (typeof pct === 'number') bufferTargetPct = Math.max(0, Math.min(100, Math.round(pct))); bufferPct.textContent = `${bufferTargetPct}%`; bufferOverlay.classList.add('show'); }
+  function showBuffer(pct) { if (standbyVideoEl && standbyVideoEl.style.opacity === '1') return; if (typeof pct === 'number') bufferTargetPct = Math.max(0, Math.min(100, Math.round(pct))); bufferPct.textContent = `${bufferTargetPct}%`; bufferOverlay.classList.add('show'); }
   function hideBuffer() { bufferOverlay.classList.remove('show'); }
 
   video.addEventListener('playing', () => { hasStartedPlaying = true; bufferTargetPct = 100; lastProgressTime = video.currentTime; lastProgressWall = Date.now(); stallStartedAt = 0; hideBuffer(); });
@@ -1124,7 +1133,7 @@
       if (shouldDrop) {
         downgradeInFlight = true;
         const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : activeTune.now?.offsetSec || 0;
-        tuneChannel(channels[selectedIdx], 'fast', resumeAt).finally(() => {
+        seamlessDropToFast(channels[selectedIdx], resumeAt).finally(() => {
           downgradeInFlight = false;
         });
       }
@@ -1503,27 +1512,127 @@
     }
   }
 
-  function stopPlayback() {
+  function stopPlayback(keepStandby = false) {
+    if (!keepStandby) cleanupStandby();
     hideBuffer(); hasStartedPlaying = false; lastProgressTime = 0; lastProgressWall = 0; bufferTargetPct = 0;
     video.onended = null;
     if (hls) { hls.destroy(); hls = null; }
     clearSubtitleTrack(); video.removeAttribute('src'); video.load();
   }
 
-  async function tuneChannel(ch, quality = 'balanced', resumeOffsetSec = null) {
+  /**
+   * Netflix-style double-buffered quality drop:
+   * 1. Preloads the fast copy (480p backup MP4 or 480p HLS) in a hidden standby <video>
+   *    WITHOUT interrupting the currently visible player or flashing a spinner.
+   * 2. Shows the already-decoded standby frame immediately while the main #player switches
+   *    to the exact same warm/RAM-cached URL.
+   * 3. Removes standby in a single frame once #player is actively playing.
+   */
+  async function seamlessDropToFast(ch, initialResumeAt) {
+    if (!ch || currentQuality === 'fast') return;
+    cleanupStandby();
+    const targetChId = ch.id;
+    let data = null;
+    try {
+      const res = await fetch(`/api/tune/${encodeURIComponent(ch.id)}?clientId=${encodeURIComponent(clientId)}&quality=fast`, { cache: 'no-store' });
+      if (!res.ok) return;
+      data = await res.json();
+    } catch {
+      return;
+    }
+    if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId) return;
+
+    const sv = document.createElement('video');
+    sv.muted = true;
+    sv.playsInline = true;
+    sv.setAttribute('playsinline', '');
+    sv.setAttribute('webkit-playsinline', '');
+    sv.preload = 'auto';
+    sv.style.cssText = `position:absolute;inset:0;width:100%;height:100%;object-fit:${isFullscreen ? 'contain' : 'cover'};background:#000;z-index:2;opacity:0;pointer-events:none;transform:translate3d(0,0,0);backface-visibility:hidden;`;
+    videoPane.insertBefore(sv, video.nextSibling);
+    standbyVideoEl = sv;
+
+    const ready = await new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
+      const timer = setTimeout(() => done(false), 12000);
+      const onReady = () => { if (sv.readyState >= 3) done(true); };
+      sv.addEventListener('canplay', onReady, { once: true });
+      sv.addEventListener('playing', () => done(true), { once: true });
+      sv.addEventListener('error', () => done(false), { once: true });
+
+      if (data.preferDirect && data.directUrl) {
+        sv.src = data.directUrl;
+        sv.addEventListener('loadedmetadata', () => {
+          const seekTo = Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : initialResumeAt;
+          if (seekTo > 0 && Number.isFinite(sv.duration)) sv.currentTime = Math.min(seekTo, Math.max(0, sv.duration - 2));
+          sv.play().catch(() => {});
+        }, { once: true });
+      } else if (window.Hls && Hls.isSupported() && data.hlsUrl) {
+        const step = Math.max(1, Number(data.segmentLength) || 3);
+        const seekTo = Number.isFinite(video.currentTime) && video.currentTime > 0 ? video.currentTime : initialResumeAt;
+        standbyHls = new Hls({
+          startPosition: Math.max(0, Math.floor(seekTo / step) * step),
+          autoStartLoad: true,
+          lowLatencyMode: false,
+          maxBufferLength: 30,
+          startFragPrefetch: true,
+          enableWorker: true,
+        });
+        standbyHls.loadSource(data.hlsUrl);
+        standbyHls.attachMedia(sv);
+        standbyHls.on(Hls.Events.MANIFEST_PARSED, () => sv.play().catch(() => {}));
+        standbyHls.on(Hls.Events.ERROR, (_e, err) => { if (err?.fatal) done(false); });
+      } else {
+        done(false);
+      }
+    });
+
+    if (!ready || !channels[selectedIdx] || channels[selectedIdx].id !== targetChId) {
+      cleanupStandby();
+      return;
+    }
+
+    // Standby is decoded & playing — reveal it instantly as a seamless cover while #player warms from cache
+    const handoffAt = Number.isFinite(sv.currentTime) && sv.currentTime > 0
+      ? sv.currentTime
+      : (Number.isFinite(video.currentTime) ? video.currentTime : initialResumeAt);
+    sv.style.opacity = '1';
+    sv.muted = video.muted;
+    sv.volume = video.volume;
+    video.muted = true; // avoid double audio during the brief 50-200ms handoff
+
+    await tuneChannel(ch, 'fast', handoffAt, data, true);
+    const removeCover = () => {
+      applyVolume(false);
+      cleanupStandby();
+    };
+    if (!video.paused && video.readyState >= 3) {
+      removeCover();
+    } else {
+      video.addEventListener('playing', removeCover, { once: true });
+      setTimeout(removeCover, 2500);
+    }
+  }
+
+  async function tuneChannel(ch, quality = 'balanced', resumeOffsetSec = null, preloadedData = null, keepStandby = false) {
     if (!ch) return;
     currentQuality = quality;
     stallCount = 0;
     stallStartedAt = 0;
-    clearTimeout(nextShowTimer); stopPlayback(); updateInfoPanel(ch);
+    clearTimeout(nextShowTimer); stopPlayback(keepStandby); updateInfoPanel(ch);
     const startPlaceholderSec = resumeOffsetSec !== null ? resumeOffsetSec : ch.now.offsetSec;
     if (resumeOffsetSec === null) showPlaceholder(ch.now.title, fmtHMS(startPlaceholderSec), ch.now.id);
     try {
-      const qParam = quality !== 'balanced' ? `&quality=${encodeURIComponent(quality)}` : '';
-      const res = await fetch(`/api/tune/${encodeURIComponent(ch.id)}?clientId=${encodeURIComponent(clientId)}${qParam}`, { cache: 'no-store' });
-      const data = await res.json();
-      if (!res.ok) return;
-      activeTune = data; showBuffer(5);
+      let data = preloadedData;
+      if (!data) {
+        const qParam = quality !== 'balanced' ? `&quality=${encodeURIComponent(quality)}` : '';
+        const res = await fetch(`/api/tune/${encodeURIComponent(ch.id)}?clientId=${encodeURIComponent(clientId)}${qParam}`, { cache: 'no-store' });
+        if (!res.ok) return;
+        data = await res.json();
+      }
+      activeTune = data;
+      if (!keepStandby) showBuffer(5);
       const targetOffsetSec = resumeOffsetSec !== null ? resumeOffsetSec : data.now.offsetSec;
       currentSubtitleUrl = data.subtitleUrl || null;
       if (currentSubtitleUrl) loadSubtitlesAsync(currentSubtitleUrl);
