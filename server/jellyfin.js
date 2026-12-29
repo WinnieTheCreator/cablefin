@@ -160,10 +160,13 @@ export function buildHlsUrl(
   quality = 'balanced'
 ) {
   const isH264 = ['h264', 'avc1'].includes((videoCodec || '').toLowerCase());
-  const q = quality === 'fast' ? 'fast' : quality === 'high' ? 'high' : 'balanced';
-  const allowCopy = q !== 'fast' && isH264;
+  const validQ = new Set(['tiny', 'low', 'fast', 'balanced', 'high']);
+  const q = validQ.has(quality) ? quality : 'balanced';
+  const allowCopy = (q === 'balanced' || q === 'high') && isH264;
 
   const profiles = {
+    tiny: { maxWidth: '426', maxHeight: '240', videoBitrate: '400000', audioBitrate: '64000' },
+    low: { maxWidth: '640', maxHeight: '360', videoBitrate: '750000', audioBitrate: '96000' },
     fast: { maxWidth: '854', maxHeight: '480', videoBitrate: '1200000', audioBitrate: '128000' },
     balanced: { maxWidth: '1280', maxHeight: '720', videoBitrate: '2500000', audioBitrate: '160000' },
     high: { maxWidth: '1920', maxHeight: '1080', videoBitrate: '4500000', audioBitrate: '192000' },
@@ -181,7 +184,7 @@ export function buildHlsUrl(
     PlaySessionId: deviceId,
     SegmentContainer: 'ts',
     MinSegments: '1',
-    SegmentLength: String(q === 'fast' ? Math.min(4, segmentLength) : segmentLength),
+    SegmentLength: String(['tiny', 'low', 'fast'].includes(q) ? Math.min(3, segmentLength) : segmentLength),
     BreakOnNonKeyFrames: 'false',
     EnableAutoStreamCopy: allowCopy ? 'true' : 'false',
     AllowVideoStreamCopy: allowCopy ? 'true' : 'false',
@@ -309,6 +312,8 @@ export async function stopAbrEncodings(baseDeviceId) {
     stopActiveEncoding(baseDeviceId, baseDeviceId),
     stopActiveEncoding(`${baseDeviceId}-sd`, `${baseDeviceId}-sd`),
     stopActiveEncoding(`${baseDeviceId}-hd`, `${baseDeviceId}-hd`),
+    stopActiveEncoding(`${baseDeviceId}-qtiny`, `${baseDeviceId}-qtiny`),
+    stopActiveEncoding(`${baseDeviceId}-qlow`, `${baseDeviceId}-qlow`),
     stopActiveEncoding(`${baseDeviceId}-qfast`, `${baseDeviceId}-qfast`),
     stopActiveEncoding(`${baseDeviceId}-qhigh`, `${baseDeviceId}-qhigh`),
   ]);

@@ -29,28 +29,35 @@ class IdlePreEncoder {
     return Boolean(config.preencodeEnabled && config.preencodeDir && isJellyfinConfigured() && this.ffmpegPath);
   }
 
-  cachePathFor(itemId, low = false) {
-    return path.join(config.preencodeDir, `${itemId}${low ? '-low' : ''}.mp4`);
+  cachePathFor(itemId, profile = 'balanced') {
+    const suffix =
+      profile === true || profile === 'fast'
+        ? '-low'
+        : profile === 'low'
+          ? '-360'
+          : profile === 'tiny'
+            ? '-240'
+            : '';
+    return path.join(config.preencodeDir, `${itemId}${suffix}.mp4`);
+  }
+
+  hasProfileCached(itemId, profile = 'balanced') {
+    if (!config.preencodeEnabled || !config.preencodeDir || !itemId) return false;
+    try {
+      const minBytes = profile === 'tiny' || profile === 'low' ? 256 * 1024 : profile === 'fast' ? 512 * 1024 : 1024 * 1024;
+      const st = fs.statSync(this.cachePathFor(itemId, profile));
+      return st.isFile() && st.size > minBytes;
+    } catch {
+      return false;
+    }
   }
 
   hasCached(itemId) {
-    if (!config.preencodeEnabled || !config.preencodeDir || !itemId) return false;
-    try {
-      const st = fs.statSync(this.cachePathFor(itemId, false));
-      return st.isFile() && st.size > 1024 * 1024; // > 1 MB
-    } catch {
-      return false;
-    }
+    return this.hasProfileCached(itemId, 'balanced');
   }
 
   hasLowCached(itemId) {
-    if (!config.preencodeEnabled || !config.preencodeDir || !itemId) return false;
-    try {
-      const st = fs.statSync(this.cachePathFor(itemId, true));
-      return st.isFile() && st.size > 512 * 1024; // > 512 KB
-    } catch {
-      return false;
-    }
+    return this.hasProfileCached(itemId, 'fast');
   }
 
   async start({ getChannels, getActiveViewers }) {
@@ -153,21 +160,22 @@ class IdlePreEncoder {
         seen.add(slot.id);
         if (slot.directPlayable) continue;
         if (this.failedIds.has(slot.id)) continue;
-        if (!this.hasCached(slot.id)) {
-          candidates.push({ ...slot, _low: false });
-        } else if (!this.hasLowCached(slot.id) && slot.type === 'Movie') {
-          // Second pass: pre-encode a 480p @ 1 Mbps backup copy for instant zero-CPU fallback
-          candidates.push({ ...slot, _low: true });
+        if (slot.type === 'Movie') {
+          if (!this.hasProfileCached(slot.id, 'tiny')) candidates.push({ ...slot, _profile: 'tiny', _pri: 0 });
+          else if (!this.hasProfileCached(slot.id, 'low')) candidates.push({ ...slot, _profile: 'low', _pri: 1 });
+          else if (!this.hasProfileCached(slot.id, 'fast')) candidates.push({ ...slot, _profile: 'fast', _pri: 2 });
+          else if (!this.hasProfileCached(slot.id, 'balanced')) candidates.push({ ...slot, _profile: 'balanced', _pri: 3 });
+        } else {
+          if (!this.hasProfileCached(slot.id, 'tiny')) candidates.push({ ...slot, _profile: 'tiny', _pri: 4 });
+          else if (!this.hasProfileCached(slot.id, 'low')) candidates.push({ ...slot, _profile: 'low', _pri: 5 });
+          else if (!this.hasProfileCached(slot.id, 'balanced')) candidates.push({ ...slot, _profile: 'balanced', _pri: 6 });
         }
       }
     }
 
     if (candidates.length === 0) return null;
-    // Prioritize main 720p Movies first, then main TV, then 480p Movie backups
     candidates.sort((a, b) => {
-      const aPri = a._low ? 2 : a.type === 'Movie' ? 0 : 1;
-      const bPri = b._low ? 2 : b.type === 'Movie' ? 0 : 1;
-      if (aPri !== bPri) return aPri - bPri;
+      if (a._pri !== b._pri) return a._pri - b._pri;
       return (a.startMs || 0) - (b.startMs || 0);
     });
     return candidates[0];
@@ -187,10 +195,18 @@ class IdlePreEncoder {
 
   encodeItem(item) {
     if (this.getActiveViewersFn() > 0) return;
-    const isLow = Boolean(item._low);
-    const outFinal = this.cachePathFor(item.id, isLow);
+    const profile = item._profile || 'balanced';
+    const outFinal = this.cachePathFor(item.id, profile);
     const outTmp = `${outFinal}.tmp`;
     const inputUrl = buildDirectUrl(item.id);
+
+    const encProfiles = {
+      tiny: { crf: '28', maxrate: '400k', bufsize: '800k', width: '426', ab: '64k' },
+      low: { crf: '27', maxrate: '750k', bufsize: '1500k', width: '640', ab: '96k' },
+      fast: { crf: '26', maxrate: '1M', bufsize: '2M', width: '854', ab: '128k' },
+      balanced: { crf: '23', maxrate: '2500k', bufsize: '5000k', width: '1280', ab: '160k' },
+    };
+    const ep = encProfiles[profile] || encProfiles.balanced;
 
     const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', inputUrl];
     args.push('-map', '0:v:0');
@@ -199,36 +215,18 @@ class IdlePreEncoder {
     } else {
       args.push('-map', '0:a:0?');
     }
-    args.push('-sn');
-
-    if (isLow) {
-      // Lightweight 480p @ 1 Mbps anti-buffer backup
-      args.push(
-        '-c:v', 'libx264',
-        '-preset', 'superfast',
-        '-crf', '26',
-        '-maxrate', '1M',
-        '-bufsize', '2M',
-        '-vf', 'scale=min(854\\,iw):-2',
-        '-pix_fmt', 'yuv420p'
-      );
-    } else {
-      // Smooth, compact 720p @ 2.5 Mbps H.264 (never dumps bloated 20+ GB remuxes)
-      args.push(
-        '-c:v', 'libx264',
-        '-preset', 'superfast',
-        '-crf', '23',
-        '-maxrate', '2500k',
-        '-bufsize', '5000k',
-        '-vf', 'scale=min(1280\\,iw):-2',
-        '-pix_fmt', 'yuv420p'
-      );
-    }
-
     args.push(
+      '-sn',
+      '-c:v', 'libx264',
+      '-preset', 'superfast',
+      '-crf', ep.crf,
+      '-maxrate', ep.maxrate,
+      '-bufsize', ep.bufsize,
+      '-vf', `scale=min(${ep.width}\\,iw):-2`,
+      '-pix_fmt', 'yuv420p',
       '-c:a', 'aac',
       '-ac', '2',
-      '-b:a', isLow ? '128k' : '160k',
+      '-b:a', ep.ab,
       '-ar', '48000',
       '-movflags', '+faststart',
       '-f', 'mp4',

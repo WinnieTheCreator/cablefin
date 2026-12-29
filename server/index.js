@@ -199,14 +199,15 @@ app.get('/api/tune/:channelId', async (req, reply) => {
   }
 
   const rawQ = String(req.query.quality || 'balanced').toLowerCase();
-  const quality = rawQ === 'fast' ? 'fast' : rawQ === 'high' ? 'high' : 'balanced';
+  const validQ = new Set(['tiny', 'low', 'fast', 'balanced', 'high']);
+  const quality = validQ.has(rawQ) ? rawQ : 'balanced';
   const isDemo = state.channels.length === 0 || !isJellyfinConfigured();
   // Shared per-channel+item deviceId so multiple viewers on the same channel share ONE Jellyfin stream!
   const baseDeviceId = `cablefin-${crypto.createHash('sha1').update(`${channel.id}:${schedule.now.id}`).digest('hex').slice(0, 12)}`;
   const deviceId = quality === 'balanced' ? baseDeviceId : `${baseDeviceId}-q${quality}`;
 
-  // Use shorter 3s segments for movies (cuts wait-to-first-frame in half); 6s for TV episodes.
-  const segmentLength = quality === 'fast' ? 3 : schedule.now.type === 'Movie' ? 3 : 6;
+  // Use shorter 3s segments for movies / low rungs (cuts wait-to-first-frame in half); 6s for TV episodes.
+  const segmentLength = ['tiny', 'low', 'fast'].includes(quality) || schedule.now.type === 'Movie' ? 3 : 6;
 
   if (!isDemo) {
     await tracker.tune(clientId, channel.id, baseDeviceId, schedule.now.id);
@@ -227,10 +228,12 @@ app.get('/api/tune/:channelId', async (req, reply) => {
     });
   }
 
-  const hasLowCache = !isDemo && preencoder.hasLowCached(schedule.now.id);
-  const hasMainCache = !isDemo && preencoder.hasCached(schedule.now.id);
-  const useLowCache = hasLowCache && quality === 'fast';
-  const isPreencoded = useLowCache || (hasMainCache && quality !== 'fast');
+  const cacheSuffixMap = { tiny: '-240', low: '-360', fast: '-low', balanced: '', high: '' };
+  const useExactCache = !isDemo && preencoder.hasProfileCached(schedule.now.id, quality);
+  const isPreencoded = useExactCache;
+  const cachedProfiles = isDemo
+    ? []
+    : ['tiny', 'low', 'fast', 'balanced'].filter((p) => preencoder.hasProfileCached(schedule.now.id, p));
 
   return {
     clientId,
@@ -247,16 +250,14 @@ app.get('/api/tune/:channelId', async (req, reply) => {
     next: schedule.upcoming[0] || null,
     segmentLength,
     preencoded: isPreencoded,
-    hasLowCache,
-    preferDirect: isPreencoded || (quality !== 'fast' && Boolean(schedule.now.directPlayable)),
+    cachedProfiles,
+    preferDirect: isPreencoded || (['balanced', 'high'].includes(quality) && Boolean(schedule.now.directPlayable)),
     hlsUrl: isDemo ? null : `/api/hls/${encodeURIComponent(deviceId)}/main.m3u8`,
     directUrl: isDemo
       ? null
-      : useLowCache
-        ? `/api/cache/${encodeURIComponent(schedule.now.id)}-low.mp4`
-        : hasMainCache && quality !== 'fast'
-          ? `/api/cache/${encodeURIComponent(schedule.now.id)}.mp4`
-          : `/api/direct/${encodeURIComponent(deviceId)}`,
+      : useExactCache
+        ? `/api/cache/${encodeURIComponent(schedule.now.id)}${cacheSuffixMap[quality] || ''}.mp4`
+        : `/api/direct/${encodeURIComponent(deviceId)}`,
     // Always expose subtitleUrl in live mode so Cablefin can fetch/download English subs on demand via Open Subtitles
     subtitleUrl: isDemo ? null : `/api/subtitles/${encodeURIComponent(deviceId)}/en.vtt`,
   };
@@ -498,12 +499,14 @@ app.get('/api/subtitles/:deviceId/en.vtt', async (req, reply) => {
  */
 app.get('/api/cache/:filename', async (req, reply) => {
   const filename = String(req.params.filename || '');
-  if (!/^[a-f0-9-]+(?:-low)?\.mp4$/i.test(filename)) {
+  const m = /^([a-f0-9-]+)(?:-(low|360|240))?\.mp4$/i.exec(filename);
+  if (!m) {
     return reply.code(400).send({ error: 'Invalid cache filename' });
   }
-  const isLow = filename.endsWith('-low.mp4');
-  const itemId = filename.slice(0, isLow ? -8 : -4);
-  const filePath = preencoder.cachePathFor(itemId, isLow);
+  const itemId = m[1];
+  const tag = m[2] ? m[2].toLowerCase() : '';
+  const profile = tag === '240' ? 'tiny' : tag === '360' ? 'low' : tag === 'low' ? 'fast' : 'balanced';
+  const filePath = preencoder.cachePathFor(itemId, profile);
   if (!fs.existsSync(filePath)) {
     return reply.code(404).send({ error: 'Not cached' });
   }

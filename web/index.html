@@ -1083,14 +1083,15 @@
   // On mobile, try starting unmuted at 100% so hardware volume rockers work immediately
   // (playSafe falls back to muted automatically if the browser blocks unmuted autoplay).
   let clockOffsetMs = 0, volumePct = isMobileTouch ? 100 : 50, isMuted = !isMobileTouch, userManuallyMuted = false, syncFromVideo = false;
+  const QUALITY_LADDER = ['tiny', 'low', 'fast', 'balanced'];
   let bufferTargetPct = 0, hasStartedPlaying = false, lastProgressTime = 0, lastProgressWall = 0;
-  let currentQuality = 'fast', stallCount = 0, lastStallAt = 0, stallStartedAt = 0, qualitySwitchInFlight = false;
-  let smoothSinceWall = 0, preventUpgradeItemId = null;
+  let currentQuality = 'tiny', stallCount = 0, lastStallAt = 0, stallStartedAt = 0, qualitySwitchInFlight = false;
+  let smoothSinceWall = 0, qualityCeilingIdx = QUALITY_LADDER.length - 1, ceilingItemId = null;
   let standbyVideoEl = null, standbyHls = null;
 
   function updateQualityOsd() {
     if (!fsOsdQual) return;
-    const labels = { fast: '480P', balanced: '720P', high: '1080P' };
+    const labels = { tiny: '240P', low: '360P', fast: '480P', balanced: '720P', high: '1080P' };
     const res = labels[currentQuality] || '720P';
     fsOsdQual.textContent = activeTune?.preencoded ? `${res} · CACHE` : res;
   }
@@ -1245,41 +1246,51 @@
         stallCount++;
         lastStallAt = now;
       }
-      // Netflix-style anti-buffer drop: if we stall twice in 60s OR hang > 3.5s, drop to fast seamlessly
+      // Netflix-style anti-buffer drop: step down one rung on the 240p -> 360p -> 480p -> 720p ladder
+      const curIdx = QUALITY_LADDER.indexOf(currentQuality);
       const shouldDrop =
         !qualitySwitchInFlight &&
-        currentQuality !== 'fast' &&
+        curIdx > 0 &&
         channels[selectedIdx] &&
         (stallCount >= 2 || stalledMs > 3500);
       if (shouldDrop) {
-        preventUpgradeItemId = activeTune.now?.id || null;
+        const lowerQ = QUALITY_LADDER[curIdx - 1];
+        ceilingItemId = activeTune.now?.id || null;
+        qualityCeilingIdx = Math.max(0, curIdx - 1);
         qualitySwitchInFlight = true;
         const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : activeTune.now?.offsetSec || 0;
-        seamlessSwitchQuality(channels[selectedIdx], 'fast', resumeAt).finally(() => {
+        seamlessSwitchQuality(channels[selectedIdx], lowerQ, resumeAt).finally(() => {
           qualitySwitchInFlight = false;
         });
       }
       return;
     }
 
-    // Start low, step up seamlessly: if we've played smoothly on 'fast' for 12s with good bandwidth,
-    // silently preload 'balanced' (720p / main cache) and swap in a single frame.
+    // Start at 240p and step up ONE rung at a time after 10s of smooth, stall-free playback
+    const curIdx = QUALITY_LADDER.indexOf(currentQuality);
+    const maxIdx = activeTune.now?.id === ceilingItemId ? qualityCeilingIdx : QUALITY_LADDER.length - 1;
     const downlink = navigator.connection?.downlink;
-    const bandwidthOk = typeof downlink !== 'number' || downlink >= 2.5;
+    const minMbps = [0.4, 0.9, 1.5, 2.8];
+    const nextIdx = curIdx + 1;
+    const bandwidthOk = typeof downlink !== 'number' || nextIdx >= minMbps.length || downlink >= minMbps[nextIdx];
     if (
       !qualitySwitchInFlight &&
-      currentQuality === 'fast' &&
+      curIdx >= 0 &&
+      nextIdx <= maxIdx &&
       channels[selectedIdx] &&
-      activeTune.now?.id !== preventUpgradeItemId &&
       bandwidthOk &&
       smoothSinceWall > 0 &&
-      now - smoothSinceWall > 12_000
+      now - smoothSinceWall > 10_000
     ) {
+      const nextQ = QUALITY_LADDER[nextIdx];
       qualitySwitchInFlight = true;
-      smoothSinceWall = now; // prevent immediate retry if preload aborts
+      smoothSinceWall = now;
       const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : activeTune.now?.offsetSec || 0;
-      seamlessSwitchQuality(channels[selectedIdx], 'balanced', resumeAt).then((ok) => {
-        if (!ok) preventUpgradeItemId = activeTune?.now?.id || null;
+      seamlessSwitchQuality(channels[selectedIdx], nextQ, resumeAt).then((ok) => {
+        if (!ok) {
+          ceilingItemId = activeTune?.now?.id || null;
+          qualityCeilingIdx = curIdx;
+        }
       }).finally(() => {
         qualitySwitchInFlight = false;
       });
@@ -1834,9 +1845,12 @@
     return true;
   }
 
-  async function tuneChannel(ch, quality = 'fast', resumeOffsetSec = null, preloadedData = null, keepStandby = false) {
+  async function tuneChannel(ch, quality = 'tiny', resumeOffsetSec = null, preloadedData = null, keepStandby = false) {
     if (!ch) return;
-    if (!keepStandby) preventUpgradeItemId = null;
+    if (!keepStandby) {
+      ceilingItemId = null;
+      qualityCeilingIdx = QUALITY_LADDER.length - 1;
+    }
     currentQuality = quality;
     stallCount = 0;
     stallStartedAt = 0;
