@@ -254,15 +254,18 @@
   .vol-seg {
     width: clamp(5px, 0.8vmin, 12px);
     height: clamp(14px, 2.5vmin, 38px);
-    background: rgba(244, 208, 63, 0.36);
+    background: rgba(255, 255, 255, 0.28);
     box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.95);
     transition: background 0.08s ease;
   }
   .vol-seg.filled {
+    background: #f4d03f;
+  }
+  .vol-bars:hover .vol-seg.filled {
     background: #fff;
   }
   .vol-bars.muted .vol-seg {
-    background: rgba(244, 208, 63, 0.2);
+    background: rgba(255, 255, 255, 0.18);
   }
   .vol-pct {
     min-width: 3.6ch;
@@ -391,7 +394,7 @@
     position: relative;
     width: 100%;
     height: clamp(4px, 0.65vmin, 9px);
-    background: rgba(244, 208, 63, 0.3);
+    background: rgba(255, 255, 255, 0.22);
     box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.95);
     overflow: visible;
   }
@@ -400,7 +403,7 @@
     left: 0;
     top: 0;
     bottom: 0;
-    background: rgba(244, 208, 63, 0.55);
+    background: rgba(255, 255, 255, 0.34);
     pointer-events: none;
   }
   .seek-played-fill {
@@ -408,7 +411,8 @@
     left: 0;
     top: 0;
     bottom: 0;
-    background: #fff;
+    background: #f4d03f;
+    transition: background 0.1s ease;
     pointer-events: none;
   }
   .seek-live-tick {
@@ -426,13 +430,19 @@
     top: 50%;
     width: clamp(10px, 1.5vmin, 20px);
     height: clamp(10px, 1.5vmin, 20px);
-    background: #fff;
+    background: #f4d03f;
     border: 2px solid #000;
     border-radius: 50%;
     transform: translate(-50%, -50%);
     box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.9);
     pointer-events: none;
-    transition: transform 0.1s ease;
+    transition: transform 0.1s ease, background 0.1s ease;
+  }
+  .seek-track-wrap:hover .seek-played-fill,
+  .seek-track-wrap.dragging .seek-played-fill,
+  .seek-track-wrap:hover .seek-thumb,
+  .seek-track-wrap.dragging .seek-thumb {
+    background: #fff;
   }
   .seek-track-wrap:hover .seek-thumb,
   .seek-track-wrap.dragging .seek-thumb {
