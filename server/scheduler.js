@@ -208,9 +208,18 @@ function buildTypedBuckets(units, genreLabels, minUnits) {
     }));
 }
 
+function ratingTier(rawRating) {
+  const r = String(rawRating || '').trim().toUpperCase().replace(/\s+/g, '-');
+  if (r === 'R' || r === 'NC-17' || r === 'TV-MA' || r === 'MA' || r === '18+' || r === 'X') {
+    return 'mature';
+  }
+  return 'general';
+}
+
 /**
  * Builds genre-only channels from library items with:
  * - Strict separation: movies and TV shows NEVER share a channel
+ * - Strict separation: mature (R / TV-MA) and general (PG / PG-13 / TV-PG / TV-14) NEVER share a channel
  * - Zero overlap across channels (each movie / TV series belongs to ONE channel)
  * - Automatic merging of small genres so every channel has a varied schedule
  * - Automatic multi-channel splitting for large genres
@@ -227,10 +236,13 @@ export function buildChannelsFromLibrary(items) {
         : `movie:${item.id}`;
     let unit = unitMap.get(key);
     if (!unit) {
-      unit = { key, type: item.type, rep: item, items: [], genres: new Set() };
+      unit = { key, type: item.type, rep: item, items: [], genres: new Set(), ratingTier: 'general' };
       unitMap.set(key, unit);
     }
     unit.items.push(item);
+    if (ratingTier(item.rating) === 'mature') {
+      unit.ratingTier = 'mature';
+    }
     for (const g of item.genres || []) {
       const cg = canonicalGenre(g);
       if (cg) unit.genres.add(cg);
@@ -252,29 +264,43 @@ export function buildChannelsFromLibrary(items) {
     genreList: Array.from(u.genres),
   }));
 
-  // 2. Build TV-only and Movie-only genre buckets independently (zero mixing!)
-  const tvSpecs = buildTypedBuckets(
-    allUnits.filter((u) => u.type === 'Episode'),
+  // 2. Partition independently by (mediaType x ratingTier) — zero mixing ever!
+  const tvGenSpecs = buildTypedBuckets(
+    allUnits.filter((u) => u.type === 'Episode' && u.ratingTier === 'general'),
     genreLabels,
     MIN_TV_UNITS
   );
-  const movieSpecs = buildTypedBuckets(
-    allUnits.filter((u) => u.type !== 'Episode'),
+  const tvMatSpecs = buildTypedBuckets(
+    allUnits.filter((u) => u.type === 'Episode' && u.ratingTier === 'mature'),
+    genreLabels,
+    MIN_TV_UNITS
+  );
+  const movGenSpecs = buildTypedBuckets(
+    allUnits.filter((u) => u.type !== 'Episode' && u.ratingTier === 'general'),
+    genreLabels,
+    MIN_MOVIE_UNITS
+  );
+  const movMatSpecs = buildTypedBuckets(
+    allUnits.filter((u) => u.type !== 'Episode' && u.ratingTier === 'mature'),
     genreLabels,
     MIN_MOVIE_UNITS
   );
 
-  // Track genres that appear in both pools so channel names stay distinct
-  const tvKeys = new Set(tvSpecs.map((s) => s.genreKey));
-  const movieKeys = new Set(movieSpecs.map((s) => s.genreKey));
+  // Track base genre name collisions across the 4 pools for clean readable names
+  const nameCounts = new Map();
+  for (const spec of [...tvGenSpecs, ...tvMatSpecs, ...movGenSpecs, ...movMatSpecs]) {
+    nameCounts.set(spec.genreKey, (nameCounts.get(spec.genreKey) || 0) + 1);
+  }
 
   const built = [];
   let channelNum = 2;
 
-  function emitSpecs(specs, kind) {
+  function emitSpecs(specs, kind, tier) {
     const isMovie = kind === 'movie';
+    const isMature = tier === 'mature';
     const minUnits = isMovie ? MIN_MOVIE_UNITS : MIN_TV_UNITS;
-    const otherSet = isMovie ? tvKeys : movieKeys;
+    const tierBadge = isMature ? (isMovie ? ' (R)' : ' (MA)') : '';
+    const tierCall = isMature ? (isMovie ? 'R' : 'M') : (isMovie ? 'F' : 'T');
 
     for (const { genreKey, meta, units: genreUnits } of specs) {
       if (!genreUnits || genreUnits.length === 0) continue;
@@ -286,17 +312,19 @@ export function buildChannelsFromLibrary(items) {
         parts = Math.min(2, Math.floor(genreUnits.length / minUnits));
       }
 
-      const clash = otherSet.has(genreKey);
-      const displayGenre = clash ? `${meta.name} ${isMovie ? 'Movies' : 'TV'}` : meta.name;
-      const callBase = clash ? `${meta.call.slice(0, 3)}${isMovie ? 'M' : 'T'}` : meta.call;
+      const clash = (nameCounts.get(genreKey) || 0) > 1;
+      const typeLabel = clash ? (isMovie ? ' Movies' : ' TV') : '';
+      const displayGenre = `${meta.name}${typeLabel}${tierBadge}`;
+      const callBase = clash || isMature ? `${meta.call.slice(0, 3)}${tierCall}` : meta.call;
 
       if (parts === 1) {
         const flat = genreUnits.flatMap((u) => u.items);
         const lineup = interleaveBySeries(flat, channelNum * 9973);
         built.push({
-          id: `${slugify(meta.name)}-${kind}`,
+          id: `${slugify(meta.name)}-${kind}-${tier}`,
           genre: displayGenre,
           mediaType: kind,
+          ratingTier: tier,
           num: channelNum,
           call: callBase,
           name: displayGenre,
@@ -323,9 +351,10 @@ export function buildChannelsFromLibrary(items) {
           const suffix = i + 1;
           const lineup = interleaveBySeries(subBuckets[i], (channelNum + i) * 9973);
           built.push({
-            id: `${slugify(meta.name)}-${kind}-${suffix}`,
+            id: `${slugify(meta.name)}-${kind}-${tier}-${suffix}`,
             genre: displayGenre,
             mediaType: kind,
+            ratingTier: tier,
             num: channelNum,
             call: `${callBase.slice(0, 3)}${suffix}`,
             name: `${displayGenre} ${suffix}`,
@@ -339,8 +368,10 @@ export function buildChannelsFromLibrary(items) {
     }
   }
 
-  emitSpecs(tvSpecs, 'tv');
-  emitSpecs(movieSpecs, 'movie');
+  emitSpecs(tvGenSpecs, 'tv', 'general');
+  emitSpecs(tvMatSpecs, 'tv', 'mature');
+  emitSpecs(movGenSpecs, 'movie', 'general');
+  emitSpecs(movMatSpecs, 'movie', 'mature');
 
   return built;
 }
