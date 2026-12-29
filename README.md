@@ -4,10 +4,6 @@
 
 A fullscreen retro 90s cable-style live TV web app for your self-hosted Jellyfin server. Turn your own media library into always-on genre channels that sync globally on a shared schedule—without keeping your server busy when nobody is watching.
 
-> **Support Cablefin**
-> If you enjoy Cablefin and want to help keep development going, please consider supporting me on Patreon:
-> **[https://www.patreon.com/cw/winniethecreator](https://www.patreon.com/cw/winniethecreator)**
-
 ## Features
 
 - **Automatic Genre Channels:** Builds exclusive channels directly from your Jellyfin genres. Movies and TV shows are strictly separated onto their own channels, small genres merge automatically to prevent repeats, and large genres split into subchannels as your library grows.
