@@ -1449,7 +1449,7 @@
         const badges = (rLabel ? `<span class="badge">${escapeHtml(rLabel)}</span>` : '') + (widthPct >= 14 ? '<span class="badge">CC</span>' : '');
         cellsHtml += `<div class="prog-cell ${startedBefore ? 'in-progress' : ''}" style="left:${leftPct.toFixed(3)}%;width:${widthPct.toFixed(3)}%;" title="${escapeHtml(slot.title)} (${fmtSlotTime(slot.startMs)} – ${fmtSlotTime(slot.endMs)})">${startedBefore ? '<span class="prog-arrow"></span>' : ''}<div class="prog-text">${escapeHtml(slot.shortTitle || slot.title)}${badges}</div></div>`;
       }
-      row.innerHTML = `<div class="ch-cell"><div class="ch-num">${ch.num}</div><div class="ch-call">${ch.call}</div></div><div class="prog-track">${cellsHtml}</div>`;
+      row.innerHTML = `<div class="ch-cell"><div class="ch-num">${escapeHtml(ch.num)}</div><div class="ch-call">${escapeHtml(ch.call)}</div></div><div class="prog-track">${cellsHtml}</div>`;
       row.addEventListener('click', () => (i === selectedIdx && guideOffsetMin === 0) ? toggleFullscreen(true) : selectChannel(i));
       gridBody.appendChild(row);
     });

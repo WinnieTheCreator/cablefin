@@ -105,6 +105,16 @@ async function syncLibrary() {
   }
 }
 
+let lastManualSyncAt = 0;
+
+// Security headers for all responses
+app.addHook('onSend', async (_req, reply, payload) => {
+  reply.header('X-Content-Type-Options', 'nosniff');
+  reply.header('X-Frame-Options', 'SAMEORIGIN');
+  reply.header('Referrer-Policy', 'no-referrer');
+  return payload;
+});
+
 // Static assets: hls.js served locally (works offline on LAN)
 await app.register(fastifyStatic, {
   root: config.hlsDistDir,
@@ -132,7 +142,6 @@ app.get('/api/status', async () => {
   return {
     configured: isJellyfinConfigured(),
     demoMode: state.channels.length === 0,
-    jellyfinUrl: config.jellyfinUrl,
     reachable,
     serverName: serverInfo?.ServerName || null,
     serverVersion: serverInfo?.Version || null,
@@ -145,7 +154,12 @@ app.get('/api/status', async () => {
   };
 });
 
-app.post('/api/sync', async () => {
+app.post('/api/sync', async (_req, reply) => {
+  const now = Date.now();
+  if (now - lastManualSyncAt < 30_000) {
+    return reply.code(429).send({ ok: false, error: 'Sync cooldown active — try again in a few seconds' });
+  }
+  lastManualSyncAt = now;
   return syncLibrary();
 });
 
@@ -193,6 +207,10 @@ app.get('/api/tune/:channelId', async (req, reply) => {
 
   if (!isDemo) {
     await tracker.tune(clientId, channel.id, deviceId, schedule.now.id);
+    if (activeStreamMeta.has(deviceId)) activeStreamMeta.delete(deviceId);
+    while (activeStreamMeta.size >= 200) {
+      activeStreamMeta.delete(activeStreamMeta.keys().next().value);
+    }
     activeStreamMeta.set(deviceId, {
       itemId: schedule.now.id,
       mediaSourceId: schedule.now.mediaSourceId || schedule.now.id,
@@ -238,7 +256,16 @@ app.get('/api/tune/:channelId', async (req, reply) => {
  */
 app.get('/api/hls/:deviceId/*', async (req, reply) => {
   const { deviceId } = req.params;
-  const subPath = req.params['*'] || 'main.m3u8';
+  const subPath = String(req.params['*'] || 'main.m3u8');
+  // Prevent path traversal / SSRF: allow only safe relative HLS segments under the tuned itemId
+  if (
+    subPath.includes('..') ||
+    subPath.includes('\\') ||
+    subPath.startsWith('/') ||
+    !/^[a-zA-Z0-9._-]+(\/[a-zA-Z0-9._-]+)*$/.test(subPath)
+  ) {
+    return reply.code(400).send({ error: 'Invalid HLS path' });
+  }
   const meta = activeStreamMeta.get(deviceId);
   if (!meta) {
     return reply.code(404).send({ error: 'Stream session expired' });
@@ -246,7 +273,7 @@ app.get('/api/hls/:deviceId/*', async (req, reply) => {
   tracker.touchByDeviceId(deviceId);
 
   const isPlaylist = subPath.endsWith('.m3u8');
-  const isSegment = subPath.endsWith('.ts') || subPath.endsWith('.mp4');
+  const isSegment = subPath.endsWith('.ts') || subPath.endsWith('.mp4') || subPath.endsWith('.m4s');
   const cacheKey = isSegment ? `${deviceId}:${subPath}` : null;
 
   if (cacheKey) {
@@ -261,16 +288,21 @@ app.get('/api/hls/:deviceId/*', async (req, reply) => {
 
   const queryIndex = req.raw.url.indexOf('?');
   const rawQuery = queryIndex >= 0 ? req.raw.url.slice(queryIndex + 1) : '';
+  const safeParams = new URLSearchParams(rawQuery);
+  safeParams.delete('api_key');
 
   let upstreamUrl;
   if (subPath === 'main.m3u8') {
     upstreamUrl = buildHlsUrl(meta.itemId, deviceId, meta.audioStreamIndex, meta.videoCodec, meta.segmentLength || 6);
   } else {
-    const base = `${config.jellyfinUrl}/Videos/${encodeURIComponent(meta.itemId)}/${subPath}`;
-    const sep = rawQuery
-      ? `?${rawQuery}&api_key=${encodeURIComponent(config.jellyfinApiKey)}`
-      : `?api_key=${encodeURIComponent(config.jellyfinApiKey)}`;
-    upstreamUrl = `${base}${sep}`;
+    safeParams.set('api_key', config.jellyfinApiKey);
+    const expectedOrigin = new URL(config.jellyfinUrl).origin;
+    const expectedPrefix = `/Videos/${encodeURIComponent(meta.itemId)}/`;
+    const candidate = new URL(`${config.jellyfinUrl}${expectedPrefix}${subPath}?${safeParams.toString()}`);
+    if (candidate.origin !== expectedOrigin || !candidate.pathname.startsWith(expectedPrefix)) {
+      return reply.code(400).send({ error: 'Invalid HLS target' });
+    }
+    upstreamUrl = candidate.toString();
   }
 
   try {
@@ -399,6 +431,7 @@ app.get('/api/subtitles/:deviceId/en.vtt', async (req, reply) => {
     }
     const found = await job;
     if (!found) {
+      if (noSubFound.size >= 500) noSubFound.clear();
       noSubFound.add(meta.itemId);
       return reply.code(404).send({ error: 'No English subtitles found on Open Subtitles' });
     }
