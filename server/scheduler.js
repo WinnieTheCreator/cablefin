@@ -6,7 +6,7 @@
  *   (and contain multiple distinct series/movies), so the guide scales naturally as your library grows.
  */
 
-const SPLIT_THRESHOLD = 180; // Split a genre into 2+ channels once it hits this many items
+const SPLIT_THRESHOLD = 3000; // Only split a genre once it exceeds 3,000 items (avoids flooding with duplicate channels)
 const MIN_MOVIE_UNITS = 5;   // Merge movie genres with fewer than 5 distinct movies
 const MIN_TV_UNITS = 3;      // Merge TV genres with fewer than 3 distinct series
 
