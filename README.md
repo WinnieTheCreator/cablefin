@@ -1,5 +1,7 @@
 # Cablefin
 
+![Cablefin — Your personal media library as 90s live cable TV](assets/cablefin-slide.png)
+
 A fullscreen retro 90s cable-style live TV web app for your self-hosted Jellyfin server. Turn your own media library into always-on genre channels that sync globally on a shared schedule—without keeping your server busy when nobody is watching.
 
 > **Support Cablefin**
