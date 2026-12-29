@@ -1043,7 +1043,8 @@
   // (playSafe falls back to muted automatically if the browser blocks unmuted autoplay).
   let clockOffsetMs = 0, volumePct = isMobileTouch ? 100 : 50, isMuted = !isMobileTouch, userManuallyMuted = false, syncFromVideo = false;
   let bufferTargetPct = 0, hasStartedPlaying = false, lastProgressTime = 0, lastProgressWall = 0;
-  let currentQuality = 'balanced', stallCount = 0, lastStallAt = 0, stallStartedAt = 0, downgradeInFlight = false;
+  let currentQuality = 'fast', stallCount = 0, lastStallAt = 0, stallStartedAt = 0, qualitySwitchInFlight = false;
+  let smoothSinceWall = 0, preventUpgradeItemId = null;
   let standbyVideoEl = null, standbyHls = null;
 
   function cleanupStandby() {
@@ -1110,33 +1111,68 @@
   function showBuffer(pct) { if (standbyVideoEl && standbyVideoEl.style.opacity === '1') return; if (typeof pct === 'number') bufferTargetPct = Math.max(0, Math.min(100, Math.round(pct))); bufferPct.textContent = `${bufferTargetPct}%`; bufferOverlay.classList.add('show'); }
   function hideBuffer() { bufferOverlay.classList.remove('show'); }
 
-  video.addEventListener('playing', () => { hasStartedPlaying = true; bufferTargetPct = 100; lastProgressTime = video.currentTime; lastProgressWall = Date.now(); stallStartedAt = 0; hideBuffer(); });
+  video.addEventListener('playing', () => {
+    hasStartedPlaying = true;
+    bufferTargetPct = 100;
+    lastProgressTime = video.currentTime;
+    lastProgressWall = Date.now();
+    if (!smoothSinceWall) smoothSinceWall = Date.now();
+    stallStartedAt = 0;
+    hideBuffer();
+  });
   video.addEventListener('canplay', hideBuffer);
   video.addEventListener('timeupdate', () => { if (video.currentTime !== lastProgressTime) { lastProgressTime = video.currentTime; lastProgressWall = Date.now(); stallStartedAt = 0; hasStartedPlaying = true; hideBuffer(); } });
   setInterval(() => {
     if (!hasStartedPlaying || !activeTune || activeTune.demoMode || video.paused || video.ended) return;
-    const stalledMs = Date.now() - lastProgressWall;
+    const now = Date.now();
+    const stalledMs = now - lastProgressWall;
     if (stalledMs > 750) {
       showBuffer(Math.max(bufferTargetPct, 10));
+      smoothSinceWall = now; // reset smooth timer on any stall
       if (!stallStartedAt) {
-        stallStartedAt = Date.now();
-        if (Date.now() - lastStallAt > 60_000) stallCount = 0;
+        stallStartedAt = now;
+        if (now - lastStallAt > 60_000) stallCount = 0;
         stallCount++;
-        lastStallAt = Date.now();
+        lastStallAt = now;
       }
-      // Netflix-style anti-buffer drop: if we stall twice in 60s OR hang > 3.5s, drop to fast (480p @ 1.2 Mbps / low cache)
+      // Netflix-style anti-buffer drop: if we stall twice in 60s OR hang > 3.5s, drop to fast seamlessly
       const shouldDrop =
-        !downgradeInFlight &&
+        !qualitySwitchInFlight &&
         currentQuality !== 'fast' &&
         channels[selectedIdx] &&
         (stallCount >= 2 || stalledMs > 3500);
       if (shouldDrop) {
-        downgradeInFlight = true;
+        preventUpgradeItemId = activeTune.now?.id || null;
+        qualitySwitchInFlight = true;
         const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : activeTune.now?.offsetSec || 0;
-        seamlessDropToFast(channels[selectedIdx], resumeAt).finally(() => {
-          downgradeInFlight = false;
+        seamlessSwitchQuality(channels[selectedIdx], 'fast', resumeAt).finally(() => {
+          qualitySwitchInFlight = false;
         });
       }
+      return;
+    }
+
+    // Start low, step up seamlessly: if we've played smoothly on 'fast' for 12s with good bandwidth,
+    // silently preload 'balanced' (720p / main cache) and swap in a single frame.
+    const downlink = navigator.connection?.downlink;
+    const bandwidthOk = typeof downlink !== 'number' || downlink >= 2.5;
+    if (
+      !qualitySwitchInFlight &&
+      currentQuality === 'fast' &&
+      channels[selectedIdx] &&
+      activeTune.now?.id !== preventUpgradeItemId &&
+      bandwidthOk &&
+      smoothSinceWall > 0 &&
+      now - smoothSinceWall > 12_000
+    ) {
+      qualitySwitchInFlight = true;
+      smoothSinceWall = now; // prevent immediate retry if preload aborts
+      const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : activeTune.now?.offsetSec || 0;
+      seamlessSwitchQuality(channels[selectedIdx], 'balanced', resumeAt).then((ok) => {
+        if (!ok) preventUpgradeItemId = activeTune?.now?.id || null;
+      }).finally(() => {
+        qualitySwitchInFlight = false;
+      });
     }
   }, 300);
 
@@ -1521,26 +1557,32 @@
   }
 
   /**
-   * Netflix-style double-buffered quality drop:
-   * 1. Preloads the fast copy (480p backup MP4 or 480p HLS) in a hidden standby <video>
-   *    WITHOUT interrupting the currently visible player or flashing a spinner.
+   * Netflix-style double-buffered quality switch (works for both seamless step-up & step-down):
+   * 1. Preloads the target copy in a hidden standby <video> WITHOUT interrupting playback or showing a spinner.
    * 2. Shows the already-decoded standby frame immediately while the main #player switches
    *    to the exact same warm/RAM-cached URL.
    * 3. Removes standby in a single frame once #player is actively playing.
    */
-  async function seamlessDropToFast(ch, initialResumeAt) {
-    if (!ch || currentQuality === 'fast') return;
+  async function seamlessSwitchQuality(ch, targetQuality, initialResumeAt) {
+    if (!ch || currentQuality === targetQuality) return false;
     cleanupStandby();
     const targetChId = ch.id;
     let data = null;
     try {
-      const res = await fetch(`/api/tune/${encodeURIComponent(ch.id)}?clientId=${encodeURIComponent(clientId)}&quality=fast`, { cache: 'no-store' });
-      if (!res.ok) return;
+      const qParam = targetQuality !== 'balanced' ? `&quality=${encodeURIComponent(targetQuality)}` : '';
+      const res = await fetch(`/api/tune/${encodeURIComponent(ch.id)}?clientId=${encodeURIComponent(clientId)}${qParam}`, { cache: 'no-store' });
+      if (!res.ok) return false;
       data = await res.json();
     } catch {
-      return;
+      return false;
     }
-    if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId) return;
+    if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId) return false;
+
+    // Avoid pointless reload if target resolves to the exact same direct URL
+    if (data.preferDirect && activeTune?.preferDirect && data.directUrl === activeTune?.directUrl) {
+      currentQuality = targetQuality;
+      return true;
+    }
 
     const sv = document.createElement('video');
     sv.muted = true;
@@ -1555,7 +1597,7 @@
     const ready = await new Promise((resolve) => {
       let settled = false;
       const done = (ok) => { if (!settled) { settled = true; clearTimeout(timer); resolve(ok); } };
-      const timer = setTimeout(() => done(false), 12000);
+      const timer = setTimeout(() => done(false), targetQuality === 'fast' ? 12000 : 18000);
       const onReady = () => { if (sv.readyState >= 3) done(true); };
       sv.addEventListener('canplay', onReady, { once: true });
       sv.addEventListener('playing', () => done(true), { once: true });
@@ -1590,7 +1632,7 @@
 
     if (!ready || !channels[selectedIdx] || channels[selectedIdx].id !== targetChId) {
       cleanupStandby();
-      return;
+      return false;
     }
 
     // Standby is decoded & playing — reveal it instantly as a seamless cover while #player warms from cache
@@ -1602,7 +1644,7 @@
     sv.volume = video.volume;
     video.muted = true; // avoid double audio during the brief 50-200ms handoff
 
-    await tuneChannel(ch, 'fast', handoffAt, data, true);
+    await tuneChannel(ch, targetQuality, handoffAt, data, true);
     const removeCover = () => {
       applyVolume(false);
       cleanupStandby();
@@ -1613,13 +1655,16 @@
       video.addEventListener('playing', removeCover, { once: true });
       setTimeout(removeCover, 2500);
     }
+    return true;
   }
 
-  async function tuneChannel(ch, quality = 'balanced', resumeOffsetSec = null, preloadedData = null, keepStandby = false) {
+  async function tuneChannel(ch, quality = 'fast', resumeOffsetSec = null, preloadedData = null, keepStandby = false) {
     if (!ch) return;
+    if (!keepStandby) preventUpgradeItemId = null;
     currentQuality = quality;
     stallCount = 0;
     stallStartedAt = 0;
+    smoothSinceWall = 0;
     clearTimeout(nextShowTimer); stopPlayback(keepStandby); updateInfoPanel(ch);
     const startPlaceholderSec = resumeOffsetSec !== null ? resumeOffsetSec : ch.now.offsetSec;
     if (resumeOffsetSec === null) showPlaceholder(ch.now.title, fmtHMS(startPlaceholderSec), ch.now.id);
