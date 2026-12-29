@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2238e0"/>
+      <stop offset="65%" stop-color="#0a137a"/>
+      <stop offset="100%" stop-color="#040730"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#192a9e"/>
+      <stop offset="100%" stop-color="#050826"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Beveled retro royal-blue tile -->
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#bg)"/>
+  <rect x="3" y="3" width="58" height="58" rx="12" fill="none" stroke="#6f86ff" stroke-width="2" stroke-opacity="0.65"/>
+
+  <!-- Rabbit-ear antennas -->
+  <path d="M22 8 L32 19 L42 8" fill="none" stroke="#f0df48" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="22" cy="8" r="2.6" fill="#f0df48"/>
+  <circle cx="42" cy="8" r="2.6" fill="#f0df48"/>
+
+  <!-- Retro TV cabinet -->
+  <rect x="11" y="19" width="42" height="33" rx="6" fill="#f0df48"/>
+
+  <!-- Inner CRT screen -->
+  <rect x="15" y="23" width="34" height="25" rx="3.5" fill="url(#screen)"/>
+
+  <!-- Subtle horizontal scan glints -->
+  <rect x="17" y="28" width="30" height="2" fill="#8ea2ff" opacity="0.22"/>
+  <rect x="17" y="35" width="30" height="2" fill="#8ea2ff" opacity="0.16"/>
+  <rect x="17" y="42" width="30" height="2" fill="#8ea2ff" opacity="0.12"/>
+
+  <!-- Crisp play triangle -->
+  <polygon points="27,29 27,42 39,35.5" fill="#f0df48"/>
+</svg>

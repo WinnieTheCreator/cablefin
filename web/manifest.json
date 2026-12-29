@@ -1,0 +1,17 @@
+{
+  "name": "Cablefin",
+  "short_name": "Cablefin",
+  "description": "Retro 90s cable-style live TV guide for Jellyfin",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#020512",
+  "theme_color": "#020512",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

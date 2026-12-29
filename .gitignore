@@ -1,0 +1,36 @@
+# Dependencies
+node_modules/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Runtime data & media cache
+data/
+cache/
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.m3u8
+*.ts
+*.log
+
+# Local design drafts & internal notes
+concepts/
+PLAN.md
+
+# Local helper scripts & backups
+*.bak
+*.tmp
+*.ps1
+*.cmd
+*.bat
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
