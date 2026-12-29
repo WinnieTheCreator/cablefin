@@ -29,15 +29,25 @@ class IdlePreEncoder {
     return Boolean(config.preencodeEnabled && config.preencodeDir && isJellyfinConfigured() && this.ffmpegPath);
   }
 
-  cachePathFor(itemId) {
-    return path.join(config.preencodeDir, `${itemId}.mp4`);
+  cachePathFor(itemId, low = false) {
+    return path.join(config.preencodeDir, `${itemId}${low ? '-low' : ''}.mp4`);
   }
 
   hasCached(itemId) {
-    if (!config.preencodeEnabled || !itemId) return false;
+    if (!config.preencodeEnabled || !config.preencodeDir || !itemId) return false;
     try {
-      const st = fs.statSync(this.cachePathFor(itemId));
+      const st = fs.statSync(this.cachePathFor(itemId, false));
       return st.isFile() && st.size > 1024 * 1024; // > 1 MB
+    } catch {
+      return false;
+    }
+  }
+
+  hasLowCached(itemId) {
+    if (!config.preencodeEnabled || !config.preencodeDir || !itemId) return false;
+    try {
+      const st = fs.statSync(this.cachePathFor(itemId, true));
+      return st.isFile() && st.size > 512 * 1024; // > 512 KB
     } catch {
       return false;
     }
@@ -143,17 +153,21 @@ class IdlePreEncoder {
         seen.add(slot.id);
         if (slot.directPlayable) continue;
         if (this.failedIds.has(slot.id)) continue;
-        if (this.hasCached(slot.id)) continue;
-        candidates.push(slot);
+        if (!this.hasCached(slot.id)) {
+          candidates.push({ ...slot, _low: false });
+        } else if (!this.hasLowCached(slot.id) && slot.type === 'Movie') {
+          // Second pass: pre-encode a 480p @ 1 Mbps backup copy for instant zero-CPU fallback
+          candidates.push({ ...slot, _low: true });
+        }
       }
     }
 
     if (candidates.length === 0) return null;
-    // Prioritize Movies first (slowest to transcode live), then soonest start time
+    // Prioritize main 720p Movies first, then main TV, then 480p Movie backups
     candidates.sort((a, b) => {
-      const aMov = a.type === 'Movie' ? 0 : 1;
-      const bMov = b.type === 'Movie' ? 0 : 1;
-      if (aMov !== bMov) return aMov - bMov;
+      const aPri = a._low ? 2 : a.type === 'Movie' ? 0 : 1;
+      const bPri = b._low ? 2 : b.type === 'Movie' ? 0 : 1;
+      if (aPri !== bPri) return aPri - bPri;
       return (a.startMs || 0) - (b.startMs || 0);
     });
     return candidates[0];
@@ -173,10 +187,10 @@ class IdlePreEncoder {
 
   encodeItem(item) {
     if (this.getActiveViewersFn() > 0) return;
-    const outFinal = this.cachePathFor(item.id);
+    const isLow = Boolean(item._low);
+    const outFinal = this.cachePathFor(item.id, isLow);
     const outTmp = `${outFinal}.tmp`;
     const inputUrl = buildDirectUrl(item.id);
-    const isH264 = ['h264', 'avc1'].includes((item.videoCodec || '').toLowerCase());
 
     const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', inputUrl];
     args.push('-map', '0:v:0');
@@ -187,18 +201,26 @@ class IdlePreEncoder {
     }
     args.push('-sn');
 
-    if (isH264) {
-      // Near-instant remux for H.264 originals
-      args.push('-c:v', 'copy');
-    } else {
-      // Balanced crisp 1080p H.264 transcode for HEVC/AV1
+    if (isLow) {
+      // Lightweight 480p @ 1 Mbps anti-buffer backup
       args.push(
         '-c:v', 'libx264',
-        '-preset', 'veryfast',
-        '-crf', '22',
-        '-maxrate', '6M',
-        '-bufsize', '12M',
-        '-vf', 'scale=min(1920\\,iw):-2',
+        '-preset', 'superfast',
+        '-crf', '26',
+        '-maxrate', '1M',
+        '-bufsize', '2M',
+        '-vf', 'scale=min(854\\,iw):-2',
+        '-pix_fmt', 'yuv420p'
+      );
+    } else {
+      // Smooth, compact 720p @ 2.5 Mbps H.264 (never dumps bloated 20+ GB remuxes)
+      args.push(
+        '-c:v', 'libx264',
+        '-preset', 'superfast',
+        '-crf', '23',
+        '-maxrate', '2500k',
+        '-bufsize', '5000k',
+        '-vf', 'scale=min(1280\\,iw):-2',
         '-pix_fmt', 'yuv420p'
       );
     }
@@ -206,7 +228,7 @@ class IdlePreEncoder {
     args.push(
       '-c:a', 'aac',
       '-ac', '2',
-      '-b:a', '192k',
+      '-b:a', isLow ? '128k' : '160k',
       '-ar', '48000',
       '-movflags', '+faststart',
       '-f', 'mp4',

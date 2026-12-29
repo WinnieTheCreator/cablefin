@@ -1043,6 +1043,7 @@
   // (playSafe falls back to muted automatically if the browser blocks unmuted autoplay).
   let clockOffsetMs = 0, volumePct = isMobileTouch ? 100 : 50, isMuted = !isMobileTouch, userManuallyMuted = false, syncFromVideo = false;
   let bufferTargetPct = 0, hasStartedPlaying = false, lastProgressTime = 0, lastProgressWall = 0;
+  let currentQuality = 'balanced', stallCount = 0, lastStallAt = 0, stallStartedAt = 0, downgradeInFlight = false;
   let currentSubtitleUrl = null, currentSubBlobUrl = null, subFetchAbort = null, subLoading = false;
 
   const video = document.getElementById('player');
@@ -1100,10 +1101,35 @@
   function showBuffer(pct) { if (typeof pct === 'number') bufferTargetPct = Math.max(0, Math.min(100, Math.round(pct))); bufferPct.textContent = `${bufferTargetPct}%`; bufferOverlay.classList.add('show'); }
   function hideBuffer() { bufferOverlay.classList.remove('show'); }
 
-  video.addEventListener('playing', () => { hasStartedPlaying = true; bufferTargetPct = 100; lastProgressTime = video.currentTime; lastProgressWall = Date.now(); hideBuffer(); });
+  video.addEventListener('playing', () => { hasStartedPlaying = true; bufferTargetPct = 100; lastProgressTime = video.currentTime; lastProgressWall = Date.now(); stallStartedAt = 0; hideBuffer(); });
   video.addEventListener('canplay', hideBuffer);
-  video.addEventListener('timeupdate', () => { if (video.currentTime !== lastProgressTime) { lastProgressTime = video.currentTime; lastProgressWall = Date.now(); hasStartedPlaying = true; hideBuffer(); } });
-  setInterval(() => { if (!hasStartedPlaying || !activeTune || activeTune.demoMode || video.paused || video.ended) return; if (Date.now() - lastProgressWall > 750) showBuffer(Math.max(bufferTargetPct, 10)); }, 300);
+  video.addEventListener('timeupdate', () => { if (video.currentTime !== lastProgressTime) { lastProgressTime = video.currentTime; lastProgressWall = Date.now(); stallStartedAt = 0; hasStartedPlaying = true; hideBuffer(); } });
+  setInterval(() => {
+    if (!hasStartedPlaying || !activeTune || activeTune.demoMode || video.paused || video.ended) return;
+    const stalledMs = Date.now() - lastProgressWall;
+    if (stalledMs > 750) {
+      showBuffer(Math.max(bufferTargetPct, 10));
+      if (!stallStartedAt) {
+        stallStartedAt = Date.now();
+        if (Date.now() - lastStallAt > 60_000) stallCount = 0;
+        stallCount++;
+        lastStallAt = Date.now();
+      }
+      // Netflix-style anti-buffer drop: if we stall twice in 60s OR hang > 3.5s, drop to fast (480p @ 1.2 Mbps / low cache)
+      const shouldDrop =
+        !downgradeInFlight &&
+        currentQuality !== 'fast' &&
+        channels[selectedIdx] &&
+        (stallCount >= 2 || stalledMs > 3500);
+      if (shouldDrop) {
+        downgradeInFlight = true;
+        const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : activeTune.now?.offsetSec || 0;
+        tuneChannel(channels[selectedIdx], 'fast', resumeAt).finally(() => {
+          downgradeInFlight = false;
+        });
+      }
+    }
+  }, 300);
 
   function shiftSubtitleCues(hudVisible) {
     for (let i = 0; i < video.textTracks.length; i++) {
@@ -1484,15 +1510,21 @@
     clearSubtitleTrack(); video.removeAttribute('src'); video.load();
   }
 
-  async function tuneChannel(ch) {
+  async function tuneChannel(ch, quality = 'balanced', resumeOffsetSec = null) {
     if (!ch) return;
+    currentQuality = quality;
+    stallCount = 0;
+    stallStartedAt = 0;
     clearTimeout(nextShowTimer); stopPlayback(); updateInfoPanel(ch);
-    showPlaceholder(ch.now.title, fmtHMS(ch.now.offsetSec), ch.now.id);
+    const startPlaceholderSec = resumeOffsetSec !== null ? resumeOffsetSec : ch.now.offsetSec;
+    if (resumeOffsetSec === null) showPlaceholder(ch.now.title, fmtHMS(startPlaceholderSec), ch.now.id);
     try {
-      const res = await fetch(`/api/tune/${encodeURIComponent(ch.id)}?clientId=${encodeURIComponent(clientId)}`, { cache: 'no-store' });
+      const qParam = quality !== 'balanced' ? `&quality=${encodeURIComponent(quality)}` : '';
+      const res = await fetch(`/api/tune/${encodeURIComponent(ch.id)}?clientId=${encodeURIComponent(clientId)}${qParam}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) return;
       activeTune = data; showBuffer(5);
+      const targetOffsetSec = resumeOffsetSec !== null ? resumeOffsetSec : data.now.offsetSec;
       currentSubtitleUrl = data.subtitleUrl || null;
       if (currentSubtitleUrl) loadSubtitlesAsync(currentSubtitleUrl);
       const advance = async () => { clearTimeout(nextShowTimer); await loadGuide(true); if (channels[selectedIdx]) tuneChannel(channels[selectedIdx]); };
@@ -1510,12 +1542,28 @@
       const playSafe = () => { applyVolume(false); video.play().catch(() => { isMuted = true; applyVolume(false); video.play().catch(() => {}); }); };
       if (data.preferDirect && data.directUrl) {
         video.src = data.directUrl;
-        video.addEventListener('loadedmetadata', () => { if (data.now.offsetSec > 0 && Number.isFinite(video.duration)) video.currentTime = Math.min(data.now.offsetSec, Math.max(0, video.duration - 2)); hidePlaceholder(); playSafe(); }, { once: true });
+        video.addEventListener('loadedmetadata', () => { if (targetOffsetSec > 0 && Number.isFinite(video.duration)) video.currentTime = Math.min(targetOffsetSec, Math.max(0, video.duration - 2)); hidePlaceholder(); playSafe(); }, { once: true });
         return;
       }
       if (window.Hls && Hls.isSupported() && data.hlsUrl) {
         const step = Math.max(1, Number(data.segmentLength) || 6);
-        hls = new Hls({ startPosition: Math.max(0, Math.floor(data.now.offsetSec / step) * step), autoStartLoad: true, maxAudioFramesDrift: 1, stretchShortVideoTrack: true, manifestLoadingTimeOut: 30000, levelLoadingTimeOut: 30000, fragLoadingTimeOut: 45000, fragLoadingMaxRetry: 6, nudgeMaxRetry: 10, maxBufferLength: 30, maxMaxBufferLength: 60, startFragPrefetch: true, enableWorker: true });
+        hls = new Hls({
+          startPosition: Math.max(0, Math.floor(targetOffsetSec / step) * step),
+          autoStartLoad: true,
+          lowLatencyMode: false,
+          maxAudioFramesDrift: 1,
+          stretchShortVideoTrack: true,
+          manifestLoadingTimeOut: 30000,
+          levelLoadingTimeOut: 30000,
+          fragLoadingTimeOut: 45000,
+          fragLoadingMaxRetry: 8,
+          nudgeMaxRetry: 12,
+          maxBufferLength: 45,
+          maxMaxBufferLength: 120,
+          backBufferLength: 30,
+          startFragPrefetch: true,
+          enableWorker: true
+        });
         hls.loadSource(data.hlsUrl); hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_LOADING, () => { if (!hasStartedPlaying) showBuffer(10); });
         hls.on(Hls.Events.MANIFEST_PARSED, () => { if (!hasStartedPlaying) showBuffer(25); hidePlaceholder(); playSafe(); });

@@ -113,11 +113,12 @@ export async function fetchLibraryItems() {
       const audioStreamIndex = pickEnglishAudioIndex(streams);
       const subtitleStreamIndex = pickEnglishSubtitleIndex(streams);
       const mediaSourceId = ms?.Id || it.Id;
+  const audioTrackCount = streams.filter((s) => s.Type === 'Audio').length;
       const directPlayable =
         ['mp4', 'm4v', 'mov', 'webm'].some((c) => container.includes(c)) &&
         ['h264', 'avc1', 'vp8', 'vp9', 'av1'].includes(videoCodec) &&
         ['aac', 'mp3', 'opus', 'vorbis', ''].includes(audioCodec) &&
-        audioStreamIndex === null;
+        (audioStreamIndex === null || audioTrackCount <= 1);
 
       return {
         id: it.Id,
@@ -145,37 +146,54 @@ export async function fetchLibraryItems() {
 }
 
 /**
- * Single smooth, fast-start HLS stream (max 1 FFmpeg process per channel).
- * - H.264 files stream-copy untouched at original quality (near-zero CPU/iGPU load).
- * - Non-H.264 (HEVC/AV1) files transcode at a balanced 1080p @ 6 Mbps ceiling so the
- *   Celeron N5095 stays smooth and never buffers or stalls.
+ * Smooth-first HLS stream (max 1 FFmpeg process per channel).
+ * - 'balanced' (default): H.264 stream-copies; HEVC/AV1 transcodes to 720p @ 2.5 Mbps (fast on low-power CPUs).
+ * - 'fast' (anti-buffer drop): forces 480p @ 1.2 Mbps even for bloated H.264 files so playback stays smooth.
+ * - 'high': 1080p @ 4.5 Mbps.
  */
-export function buildHlsUrl(itemId, deviceId, audioStreamIndex = null, videoCodec = '', segmentLength = 6) {
+export function buildHlsUrl(
+  itemId,
+  deviceId,
+  audioStreamIndex = null,
+  videoCodec = '',
+  segmentLength = 6,
+  quality = 'balanced'
+) {
   const isH264 = ['h264', 'avc1'].includes((videoCodec || '').toLowerCase());
+  const q = quality === 'fast' ? 'fast' : quality === 'high' ? 'high' : 'balanced';
+  const allowCopy = q !== 'fast' && isH264;
+
+  const profiles = {
+    fast: { maxWidth: '854', maxHeight: '480', videoBitrate: '1200000', audioBitrate: '128000' },
+    balanced: { maxWidth: '1280', maxHeight: '720', videoBitrate: '2500000', audioBitrate: '160000' },
+    high: { maxWidth: '1920', maxHeight: '1080', videoBitrate: '4500000', audioBitrate: '192000' },
+  };
+  const p = profiles[q];
+
   const params = new URLSearchParams({
     DeviceId: deviceId,
     MediaSourceId: itemId,
     VideoCodec: 'h264',
     AudioCodec: 'aac',
-    AudioBitrate: '192000',
+    AudioBitrate: p.audioBitrate,
     AudioSampleRate: '48000',
     MaxAudioChannels: '2',
     PlaySessionId: deviceId,
     SegmentContainer: 'ts',
     MinSegments: '1',
-    SegmentLength: String(segmentLength),
+    SegmentLength: String(q === 'fast' ? Math.min(4, segmentLength) : segmentLength),
     BreakOnNonKeyFrames: 'false',
-    EnableAutoStreamCopy: 'true',
-    AllowVideoStreamCopy: 'true',
-    AllowAudioStreamCopy: 'true',
+    EnableAutoStreamCopy: allowCopy ? 'true' : 'false',
+    AllowVideoStreamCopy: allowCopy ? 'true' : 'false',
+    AllowAudioStreamCopy: allowCopy ? 'true' : 'false',
     TranscodingMaxAudioChannels: '2',
     api_key: config.jellyfinApiKey,
   });
 
-  if (!isH264) {
-    params.set('MaxWidth', '1920');
-    params.set('MaxHeight', '1080');
-    params.set('VideoBitrate', '6000000');
+  if (!allowCopy) {
+    params.set('MaxWidth', p.maxWidth);
+    params.set('MaxHeight', p.maxHeight);
+    params.set('VideoBitrate', p.videoBitrate);
   }
 
   if (typeof audioStreamIndex === 'number') {
@@ -291,6 +309,8 @@ export async function stopAbrEncodings(baseDeviceId) {
     stopActiveEncoding(baseDeviceId, baseDeviceId),
     stopActiveEncoding(`${baseDeviceId}-sd`, `${baseDeviceId}-sd`),
     stopActiveEncoding(`${baseDeviceId}-hd`, `${baseDeviceId}-hd`),
+    stopActiveEncoding(`${baseDeviceId}-qfast`, `${baseDeviceId}-qfast`),
+    stopActiveEncoding(`${baseDeviceId}-qhigh`, `${baseDeviceId}-qhigh`),
   ]);
 }
 

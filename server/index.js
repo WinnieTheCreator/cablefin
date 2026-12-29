@@ -198,15 +198,18 @@ app.get('/api/tune/:channelId', async (req, reply) => {
     return reply.code(404).send({ error: 'Channel has no scheduled items' });
   }
 
+  const rawQ = String(req.query.quality || 'balanced').toLowerCase();
+  const quality = rawQ === 'fast' ? 'fast' : rawQ === 'high' ? 'high' : 'balanced';
   const isDemo = state.channels.length === 0 || !isJellyfinConfigured();
   // Shared per-channel+item deviceId so multiple viewers on the same channel share ONE Jellyfin stream!
-  const deviceId = `cablefin-${crypto.createHash('sha1').update(`${channel.id}:${schedule.now.id}`).digest('hex').slice(0, 12)}`;
+  const baseDeviceId = `cablefin-${crypto.createHash('sha1').update(`${channel.id}:${schedule.now.id}`).digest('hex').slice(0, 12)}`;
+  const deviceId = quality === 'balanced' ? baseDeviceId : `${baseDeviceId}-q${quality}`;
 
   // Use shorter 3s segments for movies (cuts wait-to-first-frame in half); 6s for TV episodes.
-  const segmentLength = schedule.now.type === 'Movie' ? 3 : 6;
+  const segmentLength = quality === 'fast' ? 3 : schedule.now.type === 'Movie' ? 3 : 6;
 
   if (!isDemo) {
-    await tracker.tune(clientId, channel.id, deviceId, schedule.now.id);
+    await tracker.tune(clientId, channel.id, baseDeviceId, schedule.now.id);
     if (activeStreamMeta.has(deviceId)) activeStreamMeta.delete(deviceId);
     while (activeStreamMeta.size >= 200) {
       activeStreamMeta.delete(activeStreamMeta.keys().next().value);
@@ -216,6 +219,7 @@ app.get('/api/tune/:channelId', async (req, reply) => {
       mediaSourceId: schedule.now.mediaSourceId || schedule.now.id,
       videoCodec: schedule.now.videoCodec || '',
       segmentLength,
+      quality,
       audioStreamIndex: schedule.now.audioStreamIndex ?? null,
       subtitleStreamIndex: schedule.now.subtitleStreamIndex ?? null,
       offsetSec: schedule.now.offsetSec,
@@ -223,12 +227,16 @@ app.get('/api/tune/:channelId', async (req, reply) => {
     });
   }
 
-  const isPreencoded = !isDemo && preencoder.hasCached(schedule.now.id);
+  const hasLowCache = !isDemo && preencoder.hasLowCached(schedule.now.id);
+  const hasMainCache = !isDemo && preencoder.hasCached(schedule.now.id);
+  const useLowCache = hasLowCache && quality === 'fast';
+  const isPreencoded = useLowCache || (hasMainCache && quality !== 'fast');
 
   return {
     clientId,
     demoMode: isDemo,
     deviceId,
+    quality,
     channel: {
       id: channel.id,
       num: channel.num,
@@ -239,13 +247,16 @@ app.get('/api/tune/:channelId', async (req, reply) => {
     next: schedule.upcoming[0] || null,
     segmentLength,
     preencoded: isPreencoded,
-    preferDirect: isPreencoded || Boolean(schedule.now.directPlayable),
+    hasLowCache,
+    preferDirect: isPreencoded || (quality !== 'fast' && Boolean(schedule.now.directPlayable)),
     hlsUrl: isDemo ? null : `/api/hls/${encodeURIComponent(deviceId)}/main.m3u8`,
     directUrl: isDemo
       ? null
-      : isPreencoded
-        ? `/api/cache/${encodeURIComponent(schedule.now.id)}.mp4`
-        : `/api/direct/${encodeURIComponent(deviceId)}`,
+      : useLowCache
+        ? `/api/cache/${encodeURIComponent(schedule.now.id)}-low.mp4`
+        : hasMainCache && quality !== 'fast'
+          ? `/api/cache/${encodeURIComponent(schedule.now.id)}.mp4`
+          : `/api/direct/${encodeURIComponent(deviceId)}`,
     // Always expose subtitleUrl in live mode so Cablefin can fetch/download English subs on demand via Open Subtitles
     subtitleUrl: isDemo ? null : `/api/subtitles/${encodeURIComponent(deviceId)}/en.vtt`,
   };
@@ -293,7 +304,14 @@ app.get('/api/hls/:deviceId/*', async (req, reply) => {
 
   let upstreamUrl;
   if (subPath === 'main.m3u8') {
-    upstreamUrl = buildHlsUrl(meta.itemId, deviceId, meta.audioStreamIndex, meta.videoCodec, meta.segmentLength || 6);
+    upstreamUrl = buildHlsUrl(
+      meta.itemId,
+      deviceId,
+      meta.audioStreamIndex,
+      meta.videoCodec,
+      meta.segmentLength || 6,
+      meta.quality || 'balanced'
+    );
   } else {
     safeParams.set('api_key', config.jellyfinApiKey);
     const expectedOrigin = new URL(config.jellyfinUrl).origin;
@@ -480,11 +498,12 @@ app.get('/api/subtitles/:deviceId/en.vtt', async (req, reply) => {
  */
 app.get('/api/cache/:filename', async (req, reply) => {
   const filename = String(req.params.filename || '');
-  if (!/^[a-f0-9-]+\.mp4$/i.test(filename)) {
+  if (!/^[a-f0-9-]+(?:-low)?\.mp4$/i.test(filename)) {
     return reply.code(400).send({ error: 'Invalid cache filename' });
   }
-  const itemId = filename.slice(0, -4);
-  const filePath = preencoder.cachePathFor(itemId);
+  const isLow = filename.endsWith('-low.mp4');
+  const itemId = filename.slice(0, isLow ? -8 : -4);
+  const filePath = preencoder.cachePathFor(itemId, isLow);
   if (!fs.existsSync(filePath)) {
     return reply.code(404).send({ error: 'Not cached' });
   }
