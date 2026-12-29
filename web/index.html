@@ -287,13 +287,6 @@
     font-variant-numeric: tabular-nums;
     line-height: 1;
   }
-  .vol-sep {
-    width: 2px;
-    height: clamp(16px, 2.7vmin, 40px);
-    background: rgba(255, 255, 255, 0.35);
-    box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.9);
-    margin: 0 clamp(2px, 0.35vmin, 6px);
-  }
 
   .sub-loading {
     position: absolute;
@@ -826,7 +819,7 @@
   @media (pointer: coarse) {
     .time-nav { width: 42px; }
     /* On phones/tablets, hardware volume buttons control playback volume natively */
-    .vol-bars, .vol-pct, .vol-sep { display: none; }
+    .vol-bars, .vol-pct { display: none; }
     .vol-osd {
       left: max(12px, env(safe-area-inset-left));
       top: max(10px, env(safe-area-inset-top));
@@ -968,10 +961,8 @@
           <button class="osd-icon-btn" id="btnMute" aria-label="Toggle mute"></button>
           <div class="vol-bars" id="volBars" role="slider" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
           <span class="vol-pct" id="volPct">0%</span>
-          <span class="vol-sep" aria-hidden="true"></span>
           <button class="osd-icon-btn ch-nav-btn" id="btnPrevCh" aria-label="Previous channel"></button>
           <button class="osd-icon-btn ch-nav-btn" id="btnNextCh" aria-label="Next channel"></button>
-          <span class="vol-sep" aria-hidden="true"></span>
           <button class="osd-icon-btn fs-btn" id="btnFs" aria-label="Toggle fullscreen"></button>
         </div>
         <div class="seek-osd" id="seekOsd">
