@@ -1107,7 +1107,7 @@
   // On mobile, try starting unmuted at 100% so hardware volume rockers work immediately
   // (playSafe falls back to muted automatically if the browser blocks unmuted autoplay).
   let clockOffsetMs = 0, volumePct = isMobileTouch ? 100 : 50, isMuted = !isMobileTouch, userManuallyMuted = false, syncFromVideo = false;
-  const QUALITY_LADDER = ['tiny', 'low', 'fast', 'balanced'];
+  const QUALITY_LADDER = ['tiny', 'low', 'fast', 'balanced', 'high'];
   let bufferTargetPct = 0, hasStartedPlaying = false, lastProgressTime = 0, lastProgressWall = 0;
   let currentQuality = 'tiny', stallCount = 0, lastStallAt = 0, stallStartedAt = 0, qualitySwitchInFlight = false;
   let smoothSinceWall = 0, qualityCeilingIdx = QUALITY_LADDER.length - 1, ceilingItemId = null;
@@ -1297,7 +1297,7 @@
     const curIdx = QUALITY_LADDER.indexOf(currentQuality);
     const maxIdx = activeTune.now?.id === ceilingItemId ? qualityCeilingIdx : QUALITY_LADDER.length - 1;
     const downlink = navigator.connection?.downlink;
-    const minMbps = [0.4, 0.9, 1.5, 2.8];
+    const minMbps = [0.4, 0.9, 1.5, 2.8, 4.5];
     const nextIdx = curIdx + 1;
     const bandwidthOk = typeof downlink !== 'number' || nextIdx >= minMbps.length || downlink >= minMbps[nextIdx];
     if (
