@@ -208,26 +208,51 @@
     margin-top: 0.22em;
   }
 
-  /* Unified top-left OSD: retro TV-style floating broadcast HUD matching .fs-osd */
-  .vol-osd {
+  /* Bottom-right volume/CC controls: retro TV-style floating broadcast HUD matching .fs-osd */
+  .bottom-osd {
     position: absolute;
     left: max(clamp(16px, 4.2vmin, 78px), env(safe-area-inset-left));
-    top: max(clamp(14px, 3.6vmin, 64px), env(safe-area-inset-top));
-    height: calc(clamp(22px, 5.2vmin, 88px) * 1.02);
+    right: max(clamp(16px, 4.2vmin, 78px), env(safe-area-inset-right));
+    bottom: max(clamp(12px, 2.8vmin, 48px), env(safe-area-inset-bottom));
     transform: translate3d(0, 0, 0);
     backface-visibility: hidden;
     will-change: opacity;
     z-index: 120;
     display: flex;
     align-items: center;
-    gap: clamp(8px, 1.3vmin, 20px);
+    gap: clamp(10px, 1.6vmin, 24px);
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.2s ease;
   }
-  .video-pane.show-hud .vol-osd {
+  .video-pane.show-hud .bottom-osd {
     opacity: 1;
     pointer-events: auto;
+  }
+  .vol-osd {
+    flex: 0 0 auto;
+    height: calc(clamp(22px, 5.2vmin, 88px) * 1.02);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: clamp(10px, 1.4vmin, 22px);
+  }
+  .osd-icon-btn.cc-btn {
+    font-family: 'Arial Narrow', 'Liberation Sans Narrow', 'Helvetica Neue', Arial, sans-serif;
+    font-size: clamp(12px, 2vmin, 28px);
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    line-height: 1;
+    padding: clamp(2px, 0.38vmin, 6px) clamp(4px, 0.55vmin, 9px);
+    margin: 0 clamp(1px, 0.2vmin, 4px);
+    border: 2px solid currentColor;
+    text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.95);
+  }
+  .osd-icon-btn.cc-btn.off {
+    color: rgba(255, 255, 255, 0.4);
+  }
+  .osd-icon-btn.cc-btn.off:hover {
+    color: #fff;
   }
 
   /* Center floating play/pause button (matches 90s broadcast OSD) */
@@ -362,26 +387,13 @@
     animation: cf-spin 0.8s linear infinite;
   }
 
-  /* Bottom floating broadcast scrub bar + LIVE resync button (synced with .show-hud) */
+  /* Floating broadcast scrub bar + LIVE resync button (shares bottom bar with volume/CC) */
   .seek-osd {
-    position: absolute;
-    left: max(clamp(16px, 4.2vmin, 78px), env(safe-area-inset-left));
-    right: max(clamp(16px, 4.2vmin, 78px), env(safe-area-inset-right));
-    bottom: max(clamp(12px, 2.8vmin, 48px), env(safe-area-inset-bottom));
-    transform: translate3d(0, 0, 0);
-    backface-visibility: hidden;
-    will-change: opacity;
-    z-index: 115;
+    flex: 1 1 auto;
+    min-width: 0;
     display: flex;
     align-items: center;
-    gap: clamp(10px, 1.6vmin, 24px);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.2s ease;
-  }
-  .video-pane.show-hud .seek-osd {
-    opacity: 1;
-    pointer-events: auto;
+    gap: clamp(8px, 1.2vmin, 18px);
   }
   .live-btn {
     background: none;
@@ -859,11 +871,15 @@
     .time-nav { width: 42px; }
     /* On phones/tablets, hardware volume buttons control playback volume natively */
     .vol-bars, .vol-pct { display: none; }
-    .vol-osd {
+    .bottom-osd {
       left: max(12px, env(safe-area-inset-left));
-      top: max(10px, env(safe-area-inset-top));
+      right: max(12px, env(safe-area-inset-right));
+      bottom: max(8px, env(safe-area-inset-bottom));
+      gap: 10px;
+    }
+    .vol-osd {
       height: auto;
-      gap: 6px;
+      gap: 4px;
     }
     .osd-icon-btn {
       min-width: 44px;
@@ -874,15 +890,20 @@
       width: 24px;
       height: 24px;
     }
-    .seek-osd {
-      left: max(12px, env(safe-area-inset-left));
-      right: max(12px, env(safe-area-inset-right));
-      bottom: max(8px, env(safe-area-inset-bottom));
-      gap: 10px;
+    .osd-icon-btn.cc-btn {
+      min-width: 44px;
+      min-height: 44px;
+      padding: 8px 4px;
+      font-size: 15px;
     }
+    .seek-osd { gap: 10px; }
     .live-btn { font-size: 13px; min-height: 36px; }
     .seek-track-wrap { height: 32px; }
     .seek-time { font-size: 11px; }
+  }
+  @media (pointer: coarse) and (max-width: 600px) {
+    .bottom-osd { flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; }
+    .seek-osd { flex: 1 0 100%; }
   }
 
   /* Portrait phones & narrow tablets: stacked 16:9 player -> compact info -> scrollable guide */
@@ -997,26 +1018,29 @@
           <div class="fs-osd-sub" id="fsOsdNet"></div>
           <div class="fs-osd-qual" id="fsOsdQual"></div>
         </div>
-        <div class="vol-osd" id="volOsd">
-          <button class="osd-icon-btn" id="btnMute" aria-label="Toggle mute"></button>
-          <div class="vol-bars" id="volBars" role="slider" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
-          <span class="vol-pct" id="volPct">0%</span>
-          <button class="osd-icon-btn ch-nav-btn" id="btnPrevCh" aria-label="Previous channel"></button>
-          <button class="osd-icon-btn ch-nav-btn" id="btnNextCh" aria-label="Next channel"></button>
-          <button class="osd-icon-btn fs-btn" id="btnFs" aria-label="Toggle fullscreen"></button>
-        </div>
-        <div class="seek-osd" id="seekOsd">
-          <button class="live-btn" id="btnLive" aria-label="Jump to live"><span class="live-dot"></span><span>LIVE</span></button>
-          <div class="seek-track-wrap" id="seekWrap" role="slider" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <div class="seek-track">
-              <div class="seek-live-fill" id="seekLiveFill"></div>
-              <div class="seek-played-fill" id="seekPlayedFill"></div>
-              <div class="seek-live-tick" id="seekLiveTick"></div>
-              <div class="seek-thumb" id="seekThumb"></div>
+        <div class="bottom-osd" id="bottomOsd">
+          <div class="seek-osd" id="seekOsd">
+            <button class="live-btn" id="btnLive" aria-label="Jump to live"><span class="live-dot"></span><span>LIVE</span></button>
+            <div class="seek-track-wrap" id="seekWrap" role="slider" aria-label="Seek timeline" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="seek-track">
+                <div class="seek-live-fill" id="seekLiveFill"></div>
+                <div class="seek-played-fill" id="seekPlayedFill"></div>
+                <div class="seek-live-tick" id="seekLiveTick"></div>
+                <div class="seek-thumb" id="seekThumb"></div>
+              </div>
+              <div class="seek-tooltip" id="seekTooltip">00:00:00</div>
             </div>
-            <div class="seek-tooltip" id="seekTooltip">00:00:00</div>
+            <span class="seek-time" id="seekTime">00:00:00</span>
           </div>
-          <span class="seek-time" id="seekTime">00:00:00</span>
+          <div class="vol-osd" id="volOsd">
+            <button class="osd-icon-btn" id="btnMute" aria-label="Toggle mute"></button>
+            <div class="vol-bars" id="volBars" role="slider" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
+            <span class="vol-pct" id="volPct">0%</span>
+            <button class="osd-icon-btn cc-btn" id="btnCc" aria-label="Turn captions off" aria-pressed="true">CC</button>
+            <button class="osd-icon-btn ch-nav-btn" id="btnPrevCh" aria-label="Previous channel"></button>
+            <button class="osd-icon-btn ch-nav-btn" id="btnNextCh" aria-label="Next channel"></button>
+            <button class="osd-icon-btn fs-btn" id="btnFs" aria-label="Toggle fullscreen"></button>
+          </div>
         </div>
         <div class="sub-loading" id="subLoading" aria-hidden="true">
           <div class="sub-spinner"></div>
@@ -1104,6 +1128,8 @@
     }
   }
   let currentSubtitleUrl = null, currentSubBlobUrl = null, subFetchAbort = null, subLoading = false;
+  let ccEnabled = true;
+  try { if (localStorage.getItem('cablefin_cc') === '0') ccEnabled = false; } catch {}
 
   let video = document.getElementById('player');
   const videoPane = document.getElementById('videoPane');
@@ -1118,6 +1144,7 @@
   const volBars = document.getElementById('volBars');
   const subLoadingEl = document.getElementById('subLoading');
   const btnMute = document.getElementById('btnMute');
+  const btnCc = document.getElementById('btnCc');
   const btnPrevCh = document.getElementById('btnPrevCh');
   const btnNextCh = document.getElementById('btnNextCh');
   const btnFs = document.getElementById('btnFs');
@@ -1312,14 +1339,28 @@
       }
     }
   }
+  function syncCcUi() {
+    btnCc.classList.toggle('off', !ccEnabled);
+    btnCc.setAttribute('aria-pressed', String(ccEnabled));
+    btnCc.setAttribute('aria-label', ccEnabled ? 'Turn captions off' : 'Turn captions on');
+    btnCc.title = ccEnabled ? 'Captions on (C)' : 'Captions off (C)';
+  }
   function applySubtitleTrackMode() {
     const hudVisible = videoPane.classList.contains('show-hud');
     for (let i = 0; i < video.textTracks.length; i++) {
-      video.textTracks[i].mode = video.muted ? 'showing' : 'hidden';
+      video.textTracks[i].mode = ccEnabled ? 'showing' : 'hidden';
     }
     shiftSubtitleCues(hudVisible);
+    syncCcUi();
   }
-  function updateSubSpinner() { subLoadingEl.classList.toggle('show', Boolean(subLoading && video.muted)); }
+  function toggleCc() {
+    ccEnabled = !ccEnabled;
+    try { localStorage.setItem('cablefin_cc', ccEnabled ? '1' : '0'); } catch {}
+    applySubtitleTrackMode();
+    updateSubSpinner();
+    pokeHud();
+  }
+  function updateSubSpinner() { subLoadingEl.classList.toggle('show', Boolean(subLoading && ccEnabled)); }
   function clearSubtitleTrack() {
     if (subFetchAbort) { subFetchAbort.abort(); subFetchAbort = null; }
     currentSubtitleUrl = null;
@@ -1448,6 +1489,10 @@
     userManuallyMuted = isMuted;
     if (!isMuted && volumePct === 0) volumePct = isMobileTouch ? 100 : 50;
     applyVolume(true);
+  });
+  btnCc.addEventListener('click', e => {
+    e.stopPropagation();
+    toggleCc();
   });
   volBars.addEventListener('pointerdown', e => {
     e.stopPropagation();
@@ -2132,6 +2177,7 @@
     else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); }
     else if ((e.key === 'Escape' || e.key.toLowerCase() === 'g') && isFullscreen) toggleFullscreen(false);
     else if (e.key.toLowerCase() === 'm') { isMuted = !isMuted; applyVolume(true); }
+    else if (e.key.toLowerCase() === 'c') { e.preventDefault(); toggleCc(); }
   });
 
   setInterval(() => { if (!demoMode) fetch('/api/heartbeat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ clientId }) }).catch(() => {}); }, 4000);
