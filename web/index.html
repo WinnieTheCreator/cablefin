@@ -2241,9 +2241,9 @@
     e.preventDefault();
     if (e.deltaY === 0) return;
     const step = e.deltaY < 0 ? 5 : -5;
-    if (video.muted && step < 0) { pokeHud(); return; }
     volumePct = Math.max(0, Math.min(100, volumePct + step));
     isMuted = volumePct === 0;
+    userManuallyMuted = isMuted;
     userManuallyMuted = isMuted;
     applyVolume(true);
   }, { passive: false });
@@ -2263,8 +2263,8 @@
     else if (e.key === 'ArrowDown') { e.preventDefault(); selectChannel(selectedIdx + 1); }
     else if (e.key === ']' || (e.shiftKey && e.key === 'ArrowRight')) { e.preventDefault(); shiftGuide(30); }
     else if (e.key === '[' || (e.shiftKey && e.key === 'ArrowLeft')) { e.preventDefault(); shiftGuide(-30); }
-    else if (e.key === 'ArrowRight' || e.key === '+' || e.key === '=') { e.preventDefault(); isMuted = false; volumePct = Math.min(100, volumePct + 10); applyVolume(true); }
-    else if (e.key === 'ArrowLeft' || e.key === '-') { e.preventDefault(); volumePct = Math.max(0, volumePct - 10); applyVolume(true); }
+    else if (e.key === 'ArrowRight' || e.key === '+' || e.key === '=') { e.preventDefault(); volumePct = Math.min(100, volumePct + 10); isMuted = volumePct === 0; userManuallyMuted = isMuted; applyVolume(true); }
+    else if (e.key === 'ArrowLeft' || e.key === '-') { e.preventDefault(); volumePct = Math.max(0, volumePct - 10); isMuted = volumePct === 0; userManuallyMuted = isMuted; applyVolume(true); }
     else if (e.key === ' ') { e.preventDefault(); togglePlayPause(); }
     else if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFullscreen(); }
     else if ((e.key === 'Escape' || e.key.toLowerCase() === 'g') && isFullscreen) toggleFullscreen(false);
