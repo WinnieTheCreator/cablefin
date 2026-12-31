@@ -246,7 +246,17 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: clamp(10px, 1.4vmin, 22px);
+    gap: clamp(14px, 2.2vmin, 34px);
+  }
+  .osd-group {
+    display: flex;
+    align-items: center;
+  }
+  .osd-group.vol-group {
+    gap: clamp(4px, 0.7vmin, 10px);
+  }
+  .osd-group.ctrl-group {
+    gap: clamp(6px, 0.9vmin, 14px);
   }
   .osd-icon-btn.cc-btn {
     font-family: 'Arial Narrow', 'Liberation Sans Narrow', 'Helvetica Neue', Arial, sans-serif;
@@ -1044,13 +1054,17 @@
             <span class="seek-time" id="seekTime">00:00:00</span>
           </div>
           <div class="vol-osd" id="volOsd">
-            <button class="osd-icon-btn" id="btnMute" aria-label="Toggle mute"></button>
-            <div class="vol-bars" id="volBars" role="slider" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
-            <span class="vol-pct" id="volPct">0%</span>
-            <button class="osd-icon-btn cc-btn" id="btnCc" aria-label="Turn captions off" aria-pressed="true">CC</button>
-            <button class="osd-icon-btn ch-nav-btn" id="btnPrevCh" aria-label="Previous channel"></button>
-            <button class="osd-icon-btn ch-nav-btn" id="btnNextCh" aria-label="Next channel"></button>
-            <button class="osd-icon-btn fs-btn" id="btnFs" aria-label="Toggle fullscreen"></button>
+            <div class="osd-group vol-group">
+              <button class="osd-icon-btn" id="btnMute" aria-label="Toggle mute"></button>
+              <div class="vol-bars" id="volBars" role="slider" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></div>
+              <span class="vol-pct" id="volPct">0%</span>
+            </div>
+            <div class="osd-group ctrl-group">
+              <button class="osd-icon-btn cc-btn" id="btnCc" aria-label="Turn captions off" aria-pressed="true">CC</button>
+              <button class="osd-icon-btn ch-nav-btn" id="btnPrevCh" aria-label="Previous channel"></button>
+              <button class="osd-icon-btn ch-nav-btn" id="btnNextCh" aria-label="Next channel"></button>
+              <button class="osd-icon-btn fs-btn" id="btnFs" aria-label="Toggle fullscreen"></button>
+            </div>
           </div>
         </div>
         <div class="sub-loading" id="subLoading" aria-hidden="true">
