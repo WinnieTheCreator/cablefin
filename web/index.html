@@ -291,6 +291,13 @@
   .osd-icon-btn.cc-btn.off:hover {
     color: #fff;
   }
+  .osd-icon-btn.cc-btn.loading {
+    animation: cf-cc-pulse 0.9s ease-in-out infinite;
+  }
+  @keyframes cf-cc-pulse {
+    0%, 100% { opacity: 1; color: #f4d03f; box-shadow: 0 0 8px rgba(244, 208, 63, 0.75); }
+    50% { opacity: 0.35; color: #fff; box-shadow: none; }
+  }
 
   /* Center floating play/pause button (matches 90s broadcast OSD) */
   .center-play-btn {
@@ -387,41 +394,6 @@
     text-shadow: 2px 2px 0 rgba(0, 0, 0, 0.95);
     font-variant-numeric: tabular-nums;
     line-height: 1;
-  }
-
-  .sub-loading {
-    position: absolute;
-    right: max(clamp(16px, 4.2vmin, 78px), env(safe-area-inset-right));
-    bottom: max(clamp(14px, 3vmin, 48px), env(safe-area-inset-bottom));
-    transform: translate3d(0, 0, 0);
-    backface-visibility: hidden;
-    will-change: opacity;
-    z-index: 65;
-    display: flex;
-    align-items: center;
-    gap: clamp(5px, 0.8vmin, 14px);
-    background: rgba(4, 10, 32, 0.82);
-    border: 1px solid rgba(244, 208, 63, 0.5);
-    padding: clamp(3px, 0.6vmin, 11px) clamp(7px, 1.2vmin, 20px);
-    font-family: ui-monospace, Consolas, monospace;
-    font-size: clamp(11px, 1.5vmin, 24px);
-    font-weight: 700;
-    color: #f4d03f;
-    pointer-events: none;
-    opacity: 0;
-    transition: opacity 0.18s ease, bottom 0.2s ease;
-  }
-  .video-pane.show-hud .sub-loading {
-    bottom: max(clamp(54px, 9vmin, 106px), calc(env(safe-area-inset-bottom) + 46px));
-  }
-  .sub-loading.show { opacity: 1; }
-  .sub-spinner {
-    width: clamp(10px, 1.6vmin, 26px);
-    height: clamp(10px, 1.6vmin, 26px);
-    border: clamp(2px, 0.25vmin, 4px) solid rgba(255, 255, 255, 0.25);
-    border-top-color: #f4d03f;
-    border-radius: 50%;
-    animation: cf-spin 0.8s linear infinite;
   }
 
   /* Floating broadcast scrub bar + LIVE resync button (shares bottom bar with volume/CC) */
@@ -1083,10 +1055,6 @@
             </div>
           </div>
         </div>
-        <div class="sub-loading" id="subLoading" aria-hidden="true">
-          <div class="sub-spinner"></div>
-          <span>CC</span>
-        </div>
       </div>
 
       <div class="info-pane">
@@ -1186,7 +1154,6 @@
   const volOsd = document.getElementById('volOsd');
   const volPctEl = document.getElementById('volPct');
   const volBars = document.getElementById('volBars');
-  const subLoadingEl = document.getElementById('subLoading');
   const btnMute = document.getElementById('btnMute');
   const btnCc = document.getElementById('btnCc');
   const btnPrevCh = document.getElementById('btnPrevCh');
@@ -1408,7 +1375,7 @@
     updateSubSpinner();
     pokeHud();
   }
-  function updateSubSpinner() { subLoadingEl.classList.toggle('show', Boolean(subLoading && ccEnabled)); }
+  function updateSubSpinner() { btnCc.classList.toggle('loading', Boolean(subLoading && ccEnabled)); }
   function clearSubtitleTrack() {
     if (subFetchAbort) { subFetchAbort.abort(); subFetchAbort = null; }
     currentSubtitleUrl = null;
