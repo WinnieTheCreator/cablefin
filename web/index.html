@@ -1854,43 +1854,92 @@
       return false;
     }
 
-    // Fine-align standby currentTime WHILE STILL HIDDEN so the visible swap NEVER flushes/re-seeks!
+    // Phase-lock standby's playback clock to oldVideo's clock WHILE STILL HIDDEN (zero seek on cut!)
     const oldVideo = video;
     const oldHls = hls;
-    const drift = (Number.isFinite(oldVideo.currentTime) ? oldVideo.currentTime : initialResumeAt) - sv.currentTime;
-    if (Math.abs(drift) > 0.25 && Number.isFinite(sv.duration || Infinity)) {
-      const aligned = await new Promise((resolve) => {
+
+    // 1. Coarse-seek once only if more than 0.6s apart (aim slightly ahead so PLL settles fast)
+    const initialErr = (Number.isFinite(oldVideo.currentTime) ? oldVideo.currentTime : initialResumeAt) - sv.currentTime;
+    if (Math.abs(initialErr) > 0.6 && Number.isFinite(sv.duration || Infinity)) {
+      const coarseOk = await new Promise((resolve) => {
         let done = false;
         const finish = (ok) => { if (!done) { done = true; clearTimeout(t); resolve(ok); } };
         const t = setTimeout(() => finish(false), 3500);
-        const target = Math.max(0, (Number.isFinite(oldVideo.currentTime) ? oldVideo.currentTime : initialResumeAt) + 0.08);
-        const onSeeked = () => {
-          const check = () => {
-            if (sv.readyState >= 3 && !sv.paused) finish(true);
-            else setTimeout(check, 40);
-          };
-          check();
-        };
-        sv.addEventListener('seeked', onSeeked, { once: true });
+        const target = Math.max(0, (Number.isFinite(oldVideo.currentTime) ? oldVideo.currentTime : initialResumeAt) + 0.45);
+        sv.addEventListener('seeked', () => finish(true), { once: true });
         try {
           sv.currentTime = Math.min(target, Math.max(0, (sv.duration || target + 2) - 1));
         } catch {
           finish(false);
         }
       });
-      if (!aligned || !channels[selectedIdx] || channels[selectedIdx].id !== targetChId) {
+      if (!coarseOk || !channels[selectedIdx] || channels[selectedIdx].id !== targetChId) {
         cleanupStandby();
         return false;
       }
     }
 
-    // If user switched channels during alignment, abort cleanly
-    if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId) {
+    // 2. Closed-loop PLL via playbackRate until |oldVideo.currentTime - sv.currentTime| <= 0.025s (< 1 frame!)
+    const locked = await new Promise((resolve) => {
+      let done = false;
+      let timer = null;
+      let settledTicks = 0;
+      const startLockWall = Date.now();
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        clearInterval(timer);
+        try { sv.playbackRate = 1.0; } catch {}
+        resolve(ok);
+      };
+      timer = setInterval(() => {
+        if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId || oldVideo !== video) {
+          return finish(false);
+        }
+        if (Date.now() - startLockWall > 6000) {
+          // Accept close enough (< 120ms) on timeout rather than failing forever
+          const finalErr = Math.abs(oldVideo.currentTime - sv.currentTime);
+          return finish(finalErr <= 0.12);
+        }
+        if (sv.readyState < 3 || sv.paused) return;
+        const err = oldVideo.currentTime - sv.currentTime; // >0 means sv is behind, <0 means sv is ahead
+        if (Math.abs(err) <= 0.025) {
+          sv.playbackRate = 1.0;
+          settledTicks++;
+          if (settledTicks >= 3) finish(true); // held within 1 frame for 150ms
+        } else {
+          settledTicks = 0;
+          // Proportional speed nudge (clamped safely to 0.80x–1.22x while muted/hidden)
+          const rate = Math.max(0.80, Math.min(1.22, 1.0 + err * 0.9));
+          sv.playbackRate = rate;
+        }
+      }, 50);
+    });
+
+    if (!locked || !channels[selectedIdx] || channels[selectedIdx].id !== targetChId || oldVideo !== video) {
       cleanupStandby();
       return false;
     }
 
-    // True zero-seek, zero-flush atomic single-frame promotion!
+    // 3. Cut cleanly on the exact decoded video frame boundary (requestVideoFrameCallback when available)
+    await new Promise((resolve) => {
+      let fired = false;
+      const go = () => { if (!fired) { fired = true; resolve(); } };
+      if (typeof sv.requestVideoFrameCallback === 'function') {
+        sv.requestVideoFrameCallback(go);
+        setTimeout(go, 80);
+      } else {
+        requestAnimationFrame(go);
+      }
+    });
+
+    if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId || oldVideo !== video) {
+      cleanupStandby();
+      return false;
+    }
+
+    // True zero-seek, zero-flush, frame-locked atomic promotion!
+    sv.playbackRate = 1.0;
     sv.volume = oldVideo.volume;
     sv.muted = oldVideo.muted;
     oldVideo.muted = true;
