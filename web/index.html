@@ -199,6 +199,10 @@
   .video-pane.show-hud .fs-osd { opacity: 1; }
   .fs-osd-sub { font-size: clamp(12px, 2.3vmin, 38px); color: #fff; margin-top: 0.1em; }
   .fs-osd-qual {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.4em;
     font-family: ui-monospace, Consolas, monospace;
     font-size: clamp(10px, 1.4vmin, 22px);
     font-weight: 700;
@@ -207,6 +211,17 @@
     text-shadow: 2px 2px 0 #000;
     margin-top: 0.22em;
   }
+  .qual-spinner {
+    display: none;
+    width: 0.85em;
+    height: 0.85em;
+    border: 2px solid rgba(255, 255, 255, 0.25);
+    border-top-color: #f4d03f;
+    border-radius: 50%;
+    animation: cf-spin 0.8s linear infinite;
+    box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.85);
+  }
+  .qual-spinner.show { display: inline-block; }
 
   /* Bottom-right volume/CC controls: retro TV-style floating broadcast HUD matching .fs-osd */
   .bottom-osd {
@@ -1037,7 +1052,7 @@
         <div class="fs-osd" id="fsOsd">
           <div id="fsOsdCh"></div>
           <div class="fs-osd-sub" id="fsOsdNet"></div>
-          <div class="fs-osd-qual" id="fsOsdQual"></div>
+          <div class="fs-osd-qual" id="fsOsdQual"><span class="qual-spinner" id="qualSpinner" aria-hidden="true"></span><span id="fsOsdQualText"></span></div>
         </div>
         <div class="bottom-osd" id="bottomOsd">
           <div class="seek-osd" id="seekOsd">
@@ -1139,10 +1154,11 @@
   let standbyVideoEl = null, standbyHls = null;
 
   function updateQualityOsd() {
-    if (!fsOsdQual) return;
+    if (!fsOsdQualText) return;
     const labels = { tiny: '240P', low: '360P', fast: '480P', balanced: '720P', high: '1080P' };
     const res = labels[currentQuality] || '720P';
-    fsOsdQual.textContent = activeTune?.preencoded ? `${res} · CACHE` : res;
+    fsOsdQualText.textContent = activeTune?.preencoded ? `${res} · CACHE` : res;
+    if (qualSpinner) qualSpinner.classList.toggle('show', Boolean(qualitySwitchInFlight));
   }
 
   function cleanupStandby() {
@@ -1162,6 +1178,8 @@
   const gridBody = document.getElementById('gridBody');
   const fsOsd = document.getElementById('fsOsd');
   const fsOsdQual = document.getElementById('fsOsdQual');
+  const fsOsdQualText = document.getElementById('fsOsdQualText');
+  const qualSpinner = document.getElementById('qualSpinner');
   const bufferOverlay = document.getElementById('bufferOverlay');
   const bufferPct = document.getElementById('bufferPct');
   const volOsd = document.getElementById('volOsd');
@@ -1310,9 +1328,11 @@
         ceilingItemId = activeTune.now?.id || null;
         qualityCeilingIdx = Math.max(0, curIdx - 1);
         qualitySwitchInFlight = true;
+        updateQualityOsd();
         const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : activeTune.now?.offsetSec || 0;
         seamlessSwitchQuality(channels[selectedIdx], lowerQ, resumeAt).finally(() => {
           qualitySwitchInFlight = false;
+          updateQualityOsd();
         });
       }
       return;
@@ -1336,6 +1356,7 @@
     ) {
       const nextQ = QUALITY_LADDER[nextIdx];
       qualitySwitchInFlight = true;
+      updateQualityOsd();
       smoothSinceWall = now;
       const resumeAt = Number.isFinite(video.currentTime) ? video.currentTime : activeTune.now?.offsetSec || 0;
       seamlessSwitchQuality(channels[selectedIdx], nextQ, resumeAt).then((ok) => {
@@ -1345,6 +1366,7 @@
         }
       }).finally(() => {
         qualitySwitchInFlight = false;
+        updateQualityOsd();
       });
     }
   }, 300);
