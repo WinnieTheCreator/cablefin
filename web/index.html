@@ -1854,15 +1854,43 @@
       return false;
     }
 
-    // Fine-align standby currentTime with the active video right before the atomic swap
+    // Fine-align standby currentTime WHILE STILL HIDDEN so the visible swap NEVER flushes/re-seeks!
     const oldVideo = video;
     const oldHls = hls;
-    const targetSync = Number.isFinite(oldVideo.currentTime) ? oldVideo.currentTime : initialResumeAt;
-    if (Math.abs(sv.currentTime - targetSync) > 0.35 && Number.isFinite(sv.duration || Infinity)) {
-      try { sv.currentTime = targetSync; } catch {}
+    const drift = (Number.isFinite(oldVideo.currentTime) ? oldVideo.currentTime : initialResumeAt) - sv.currentTime;
+    if (Math.abs(drift) > 0.25 && Number.isFinite(sv.duration || Infinity)) {
+      const aligned = await new Promise((resolve) => {
+        let done = false;
+        const finish = (ok) => { if (!done) { done = true; clearTimeout(t); resolve(ok); } };
+        const t = setTimeout(() => finish(false), 3500);
+        const target = Math.max(0, (Number.isFinite(oldVideo.currentTime) ? oldVideo.currentTime : initialResumeAt) + 0.08);
+        const onSeeked = () => {
+          const check = () => {
+            if (sv.readyState >= 3 && !sv.paused) finish(true);
+            else setTimeout(check, 40);
+          };
+          check();
+        };
+        sv.addEventListener('seeked', onSeeked, { once: true });
+        try {
+          sv.currentTime = Math.min(target, Math.max(0, (sv.duration || target + 2) - 1));
+        } catch {
+          finish(false);
+        }
+      });
+      if (!aligned || !channels[selectedIdx] || channels[selectedIdx].id !== targetChId) {
+        cleanupStandby();
+        return false;
+      }
     }
 
-    // Atomic single-frame promotion: standby becomes the real #player (ZERO reload, ZERO buffer!)
+    // If user switched channels during alignment, abort cleanly
+    if (!channels[selectedIdx] || channels[selectedIdx].id !== targetChId) {
+      cleanupStandby();
+      return false;
+    }
+
+    // True zero-seek, zero-flush atomic single-frame promotion!
     sv.volume = oldVideo.volume;
     sv.muted = oldVideo.muted;
     oldVideo.muted = true;
