@@ -57,4 +57,4 @@ If `JELLYFIN_API_KEY` is not set yet, Cablefin runs with built-in fictional plac
 ## Support
 
 Want to support updates, bug fixes, and new features?
-Join or tip on Patreon: **[https://www.patreon.com/cw/winniethecreator](https://www.patreon.com/cw/winniethecreator)**
+Join or tip on Patreon: **[https://www.patreon.com/winniethecreator](https://www.patreon.com/winniethecreator)**
